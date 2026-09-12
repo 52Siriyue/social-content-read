@@ -24,43 +24,57 @@ agent_created: true
 ## 环境准备
 
 ```bash
-PYENV="C:/Users/62402/.workbuddy/binaries/python/envs/default"
-"$PYENV/Scripts/pip.exe" install playwright requests Pillow \
-    winrt-runtime "winrt-Windows.Media.Ocr" "winrt-Windows.Globalization" \
-    "winrt-Windows.Graphics.Imaging" "winrt-Windows.Storage" \
-    "winrt-Windows.Storage.Streams" "winrt-Windows.Foundation" \
-    "winrt-Windows.Foundation.Collections" -i https://pypi.tuna.tsinghua.edu.cn/simple
+pip install playwright requests Pillow
+python -m playwright install chromium   # 可跳过：会优先复用系统已装的 Edge / Chrome
 ```
 
-- 用 `channel="msedge"` 驱动本机 Edge，**不要下载 Playwright 自带 Chromium**（省 500MB）
-- 系统需装中文 OCR 语言包：设置 → 时间和语言 → 语言 → 中文(简体) → 语言选项 → 光学字符识别
-
-## 使用方式（复制即用）
-
-本 skill 装在**用户级目录** `~/.workbuddy/skills/`，**任何项目、任何任务里都可以直接调用**，
-工作目录无关（脚本内部全部用绝对路径，`--out` 传相对路径也会落到当前 cwd 下）。
-
-**建议一律用绝对路径调用，最不容易出错：**
+OCR 后端三选一（脚本 `auto` 会按 winrt → tesseract → none 自动挑）：
 
 ```bash
-# 解释器（本机隔离环境，已装好全部依赖）
-PY="C:/Users/62402/.workbuddy/binaries/python/envs/default/Scripts/python.exe"
-SK="C:/Users/62402/.workbuddy/skills/douyin-video-read/scripts"
+# A. Windows 内置 OCR（推荐：离线、免费、中文好）
+pip install winrt-runtime winrt-Windows.Media.Ocr winrt-Windows.Globalization \
+    winrt-Windows.Graphics.Imaging winrt-Windows.Storage \
+    winrt-Windows.Storage.Streams winrt-Windows.Foundation \
+    winrt-Windows.Foundation.Collections
+# 另需系统中文 OCR 语言包：设置 → 时间和语言 → 语言 → 中文(简体) → 语言选项 → 光学字符识别
 
-# L1：元信息 + 官方章节要点（约 30-60 秒）
-"$PY" "$SK/read_douyin.py" "<分享文本或链接>"
-"$PY" "$SK/read_douyin.py" "<链接>" --json        # 结构化输出
+# B. 跨平台
+#   macOS:  brew install tesseract tesseract-lang
+#   Ubuntu: sudo apt install tesseract-ocr tesseract-ocr-chi-sim
+pip install pytesseract   # 可选，装了会自动优先走 Python 接口
 
-# L2 第一步：逐帧截图（约 1-2 分钟，不下载视频）
-"$PY" "$SK/capture_frames.py" "<链接>" --out "<输出目录>" --interval 1.5
-
-# L2 第二步：裁字幕区 + OCR + 生成讲稿（约 30 秒）
-"$PY" "$SK/ocr_subtitles.py" --dir "<输出目录>"
+# C. 都不装：用 --backend none，把裁好的字幕图交给具备视觉能力的 agent 自己读
 ```
 
-**注意：不要用裸 `python`**，系统默认 Python 里没装 playwright / winrt 依赖。
+- 浏览器**优先复用系统已装的 Edge / Chrome**（`--browser auto` 会依次尝试
+  msedge → chrome → chromium），都没有才回落到 Playwright 自带 Chromium，省 500MB 下载。
+  想强制指定用 `--browser msedge` / `--browser chrome`。
 
-L2 输出目录内容：`frames/*.jpg`（关键帧）、`frames.json`（时间轴+时长）、`subtitles/*.jpg`（裁好的字幕条）、`ocr_raw.txt`（OCR 原始输出）、`transcript.md`（讲稿）、`transcript.json`（带时间戳的结构化分段）
+## 使用方式
+
+本 skill 放在**用户级 skills 目录**里，任何项目、任何任务都能直接调用，与工作目录无关。
+
+```bash
+SK=<本 skill 的绝对路径>/scripts
+
+# L1：元信息 + 官方章节要点（约 30-60 秒）
+python "$SK/read_douyin.py" "<分享文本或链接>"
+python "$SK/read_douyin.py" "<链接>" --json        # 结构化输出
+
+# L2 第一步：逐帧截图（约 1-2 分钟，不下载视频）
+python "$SK/capture_frames.py" "<链接>" --out "<输出目录>" --interval 1.5
+
+# L2 第二步：裁字幕区 + OCR + 生成讲稿（约 30 秒）
+python "$SK/ocr_subtitles.py" --dir "<输出目录>"
+
+# 没有可用 OCR 引擎时：只出图，交给具备视觉能力的 agent 直接读
+python "$SK/ocr_subtitles.py" --dir "<输出目录>" --backend none
+```
+
+**用装了依赖的那个解释器**——如果依赖装在虚拟环境里，就把 `python` 换成该环境的解释器路径，
+或先激活环境。系统全局 Python 里通常没装 playwright / Pillow。
+
+L2 输出目录内容：`frames/*.jpg`（关键帧）、`frames.json`（时间轴+时长）、`subtitles/*.jpg`（裁好的字幕条）、`ocr_raw.txt`（OCR 原始输出）、`transcript.md`（讲稿）、`transcript.json`（带时间戳的结构化分段）、`manifest.md`（`--backend none` 时的读图清单）
 
 采样间隔建议 **1.5 秒**（字幕约 2-3 秒换一次，1.5 秒能保证每条至少被采到一次）。长视频可放宽到 2-3 秒省时间。
 
