@@ -1,15 +1,24 @@
 # douyin-video-read
 
-读取抖音（Douyin）视频内容的 Agent Skill。两级能力：
+读取抖音（Douyin）**视频与图文作品**内容的 Agent Skill。
 
-| 级别 | 能拿到 | 耗时 | 依赖 |
-| --- | --- | --- | --- |
-| **L1 摘要** | 标题、作者、发布时间、互动数据、**抖音官方 AI 章节要点**（带时间戳的逐章摘要）、评论、推荐流 | 30–60 秒 | 只要浏览器 |
-| **L2 全文** | 画面关键帧 + **逐句口播讲稿**（画面硬字幕 OCR，带时间戳） | 3–5 分钟 | + OCR 后端 |
+| 级别 | 适用 | 能拿到 | 耗时 | 依赖 |
+| --- | --- | --- | --- | --- |
+| **L1 摘要** | 视频 | 标题、作者、发布时间、互动数据、**抖音官方 AI 章节要点**（带时间戳的逐章摘要）、评论、推荐流 | 30–60 秒 | 只要浏览器 |
+| **L2 视频** | 视频 | 画面关键帧 + **逐句口播讲稿**（画面硬字幕 OCR，带时间戳） | 3–5 分钟 | + OCR 后端 |
+| **L2 图文** | 图文 | **轮播图片**（去重、按序命名）+ 标题 / 作者 / 互动数 | 约 1 分钟 | 只要浏览器 |
 
-An Agent Skill for reading Douyin (Chinese TikTok) video content. Two levels:
+> ⚠️ **视频和图文的内容位置完全不同**：视频在画面字幕里，图文在**图片**里。
+> 脚本按 `/video/` 或 `/note/` 自动分流，并**校验页面 ID**——
+> 路径用错时抖音不报错，而是静默回落到推荐流，
+> 结果是「ID 对、内容是别人的作品」，且界面上毫无异常。
+
+An Agent Skill for reading Douyin (Chinese TikTok) **videos and image posts**.
 **L1** = metadata + the platform's own AI-generated chapter summary.
-**L2** = key frames + a full timestamped transcript from burnt-in subtitles.
+**L2 (video)** = key frames + a full timestamped transcript from burnt-in subtitles.
+**L2 (note)** = the carousel images, deduplicated and kept in order.
+
+能力变化与修复记录见 **[CHANGELOG.md](CHANGELOG.md)**。
 
 ---
 
@@ -100,6 +109,9 @@ python "$SK/ocr_subtitles.py" --dir ./out
 
 # 没有 OCR 引擎？交给 Agent 读图
 python "$SK/ocr_subtitles.py" --dir ./out --backend none   # 产出 manifest.md
+
+# L2（图文作品）：抓轮播图 —— 图文正文在图片里，上面三个脚本都拿不到
+python "$SK/capture_note_images.py" "https://v.douyin.com/xxxx/" --out ./note
 ```
 
 ### 常用参数

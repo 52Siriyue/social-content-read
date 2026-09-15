@@ -27,32 +27,60 @@ UA_DESKTOP = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 MODAL_CLOSE_COORDS = [(763, 167), (800, 170), (1200, 170)]
 
 
-def extract_video_id(text: str) -> str:
-    """从分享文本中解析视频 ID。"""
+def _pick_kind(url: str) -> tuple[str, str] | None:
+    """从 URL 里抽出 (作品ID, 类型)。类型为 video（视频）或 note（图文）。"""
+    for kind in ("video", "note"):
+        m = re.search(rf'/{kind}/(\d+)', url)
+        if m:
+            return m.group(1), kind
+    m = re.search(r'(\d{15,})', url)
+    if m:
+        return m.group(1), "video"
+    return None
+
+
+def extract_video_id(text: str) -> tuple[str, str]:
+    """从分享文本中解析作品 ID 与类型，返回 (id, kind)。
+
+    kind: "video" = 视频；"note" = 图文作品。
+
+    ⚠️ 图文作品的路径是 /note/，不是 /video/。早期版本只认 /video/，
+    于是拿 /video/{id} 去访问一个不存在的视频页 → 抖音回落到推荐流 →
+    读到的正文是**别人的作品**（ID 对、内容错，最难发现的错法）。
+    """
     urls = re.findall(r"https?://[^\s\u201c\u201d]+", text)
     if not urls:
         raise ValueError("未在输入中找到链接")
     url = urls[0].rstrip('/')
-    m = re.search(r'/video/(\d+)', url)
-    if m:
-        return m.group(1)
-    m = re.search(r'(\d{15,})', url)
-    if m:
-        return m.group(1)
-    # 短链：跟随 302 取真实地址
+    if got := _pick_kind(url):
+        return got
+    # 短链：跟随 302 取真实地址（图文跳 /note/，视频跳 /video/）
     resp = requests.get(url, headers={"User-Agent": UA_MOBILE}, allow_redirects=True, timeout=20)
-    m = re.search(r'/video/(\d+)', resp.url)
-    if not m:
-        m = re.search(r'(\d{15,})', resp.url)
-    if not m:
-        raise ValueError(f"无法从 {resp.url} 解析视频 ID")
-    return m.group(1)
+    if got := _pick_kind(resp.url):
+        return got
+    raise ValueError(f"无法从 {resp.url} 解析作品 ID")
 
 
-async def grab_page_text(video_id: str, keep_screenshot: str | None = None) -> str:
+META_JS = r"""() => {
+  const mt = (sel) => {
+    const e = document.querySelector(sel);
+    return e ? (e.getAttribute('content') || '').trim() : '';
+  };
+  return {title: document.title || '', desc: mt('meta[name="description"]')};
+}"""
+
+
+async def grab_page_text(work_id: str, kind: str = "video",
+                         keep_screenshot: str | None = None) -> tuple[str, str]:
+    """打开作品页，返回 (页面正文, 最终 URL)。
+
+    最终 URL 供调用方做**身份校验**：若不含目标 ID，说明页面被回落到了
+    推荐流 / 首页，此时 innerText 是别人的内容 —— 必须报错而不是静默返回。
+    """
     from playwright.async_api import async_playwright
 
-    video_url = f"https://www.douyin.com/video/{video_id}"
+    path = "note" if kind == "note" else "video"
+    work_url = f"https://www.douyin.com/{path}/{work_id}"
     async with async_playwright() as p:
         # 优先用系统已装的 Edge / Chrome，都没有再用 playwright 自带的 Chromium
         browser, how = await launch_browser(p, prefer="auto", headless=True)
@@ -69,11 +97,11 @@ async def grab_page_text(video_id: str, keep_screenshot: str | None = None) -> s
             except Exception as e:
                 print(f"[warn] 预热超时: {str(e)[:80]}", file=sys.stderr)
 
-            # 2. 打开视频页（超时不致命）
+            # 2. 打开作品页（超时不致命）
             try:
-                await page.goto(video_url, wait_until="domcontentloaded", timeout=25000)
+                await page.goto(work_url, wait_until="domcontentloaded", timeout=25000)
             except Exception as e:
-                print(f"[warn] 视频页加载超时: {str(e)[:80]}", file=sys.stderr)
+                print(f"[warn] 作品页加载超时: {str(e)[:80]}", file=sys.stderr)
             await asyncio.sleep(3)
 
             # 3. 关掉登录弹窗（否则内容被遮住）
@@ -100,7 +128,9 @@ async def grab_page_text(video_id: str, keep_screenshot: str | None = None) -> s
                     await page.screenshot(path=keep_screenshot)
                 except Exception:
                     pass
-            return await page.evaluate("() => document.body.innerText")
+            return (await page.evaluate("() => document.body.innerText"),
+                    page.url,
+                    await page.evaluate(META_JS))
         finally:
             await browser.close()
 
@@ -197,11 +227,12 @@ def parse(text: str) -> dict:
     return out
 
 
-def to_markdown(d: dict, video_id: str) -> str:
+def to_markdown(d: dict, work_id: str, kind: str = "video") -> str:
     L = []
     L.append(f"# {d['title'] or '(无标题)'}")
     L.append("")
-    meta = [f"**视频 ID**：{video_id}"]
+    label = "图文 ID" if kind == "note" else "视频 ID"
+    meta = [f"**{label}**：{work_id}"]
     if d["author"]:
         meta.append(f"**作者**：{d['author']}")
     if d["publish_time"]:
@@ -224,28 +255,65 @@ def to_markdown(d: dict, video_id: str) -> str:
             L.append(f"| {c['time']} | {c['name']} | {c['desc']} |")
         L.append("")
     if not d["chapters"] and not d["summary"]:
-        L.append("> 该视频暂无官方 AI 章节要点。")
+        if kind == "note":
+            L.append("> 图文作品**没有**官方 AI 章节要点（该功能只对视频提供）。")
+            L.append("> 正文内容在轮播图片里，需取图后阅读。")
+        else:
+            L.append("> 该视频暂无官方 AI 章节要点。")
     return "\n".join(L)
 
 
 def main():
-    ap = argparse.ArgumentParser(description="读取抖音视频内容")
+    ap = argparse.ArgumentParser(description="读取抖音作品内容（视频 / 图文）")
     ap.add_argument("input", help="抖音分享文本或链接")
     ap.add_argument("--json", action="store_true", help="输出 JSON")
     ap.add_argument("--screenshot", help="同时保存页面截图到该路径")
+    ap.add_argument("--allow-mismatch", action="store_true",
+                    help="页面 ID 与目标不一致时也照常输出（默认拦截）")
     args = ap.parse_args()
 
-    vid = extract_video_id(args.input)
-    print(f"[info] 视频 ID: {vid}", file=sys.stderr)
-    text = asyncio.run(grab_page_text(vid, args.screenshot))
+    wid, kind = extract_video_id(args.input)
+    label = "图文" if kind == "note" else "视频"
+    print(f"[info] {label} ID: {wid}", file=sys.stderr)
+
+    text, final_url, meta = asyncio.run(grab_page_text(wid, kind, args.screenshot))
     if keep := args.screenshot:
         print(f"[info] 截图: {keep}", file=sys.stderr)
+
+    # 身份校验：ID 不在最终 URL 里 → 页面被回落到了推荐流，正文不可信
+    if wid not in final_url and not args.allow_mismatch:
+        print(f"[error] 身份校验失败：目标是 {wid}，但页面停在 {final_url}",
+              file=sys.stderr)
+        print("[error] 常见原因：作品已删除 / 需要登录 / 路径类型不对。"
+              "正文内容不可信，已中止（如确认无误可加 --allow-mismatch 强跑）。",
+              file=sys.stderr)
+        sys.exit(2)
+
     data = parse(text)
-    data["video_id"] = vid
+    data["work_id"] = wid
+    data["kind"] = kind
+
+    if kind == "note":
+        # 图文页的 innerText 只有导航 + 页脚，parse() 会误抓推荐流文本，
+        # 表现为「ID 对、标题是别人的作品」。改用页面权威元信息覆盖。
+        title = (meta.get("title") or "").split(" - 抖音")[0].strip()
+        if title:
+            data["title"] = title
+        desc = meta.get("desc") or ""
+        m = re.search(r'-\s*(.+?)于\s*(\d{8})', desc)
+        if m:
+            data["author"] = m.group(1).strip()
+            ymd = m.group(2)
+            data["publish_time"] = f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:]}"
+        m = re.search(r'收获了\s*(\d+)\s*个喜欢', desc)
+        if m:
+            data["stats"] = {"点赞": m.group(1)}
+        print("[warn] 图文作品：正文在轮播图片里，本脚本拿不到 —— "
+              "请用 capture_note_images.py 取图后阅读。", file=sys.stderr)
     if args.json:
         print(json.dumps(data, ensure_ascii=False, indent=2))
     else:
-        print(to_markdown(data, vid))
+        print(to_markdown(data, wid, kind))
 
 
 if __name__ == "__main__":
