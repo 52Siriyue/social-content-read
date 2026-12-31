@@ -73,6 +73,47 @@ def download_video(url: str, dest: str, headers: dict | None = None,
     return total
 
 
+def download_via_ytdlp(page_url: str, dest: str, proxy: str | None = None) -> int:
+    """用 yt-dlp 下载视频。TikTok 的 CDN 直链拒绝普通请求（403），但 yt-dlp 能正常下。"""
+    try:
+        import yt_dlp
+    except ImportError:
+        raise RuntimeError("下载该平台视频需要 yt-dlp：pip install yt-dlp")
+    opts = {"quiet": True, "no_warnings": True, "noplaylist": True,
+            "outtmpl": dest, "format": "best[ext=mp4]/best", "socket_timeout": 25}
+    if proxy:
+        opts["proxy"] = proxy
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.download([page_url])
+    except Exception as e:
+        raise RuntimeError("yt-dlp 下载视频失败：" + str(e)[:180])
+    if not os.path.exists(dest) or os.path.getsize(dest) == 0:
+        raise RuntimeError("yt-dlp 没有产出视频文件")
+    print(f"[info] 已下载 {os.path.getsize(dest) / 1048576:.1f} MB", file=sys.stderr)
+    return os.path.getsize(dest)
+
+
+def download_and_sample_ytdlp(page_url: str, out_dir: str, interval: float, max_frames: int,
+                              target: dict, proxy: str | None = None,
+                              keep_video: bool = False) -> dict:
+    ffmpeg = find_ffmpeg()
+    os.makedirs(out_dir, exist_ok=True)
+    if keep_video:
+        video_path = os.path.join(out_dir, "source_video.mp4")
+        tmp_dir = None
+    else:
+        tmp_dir = tempfile.mkdtemp(prefix="video_read_")
+        video_path = os.path.join(tmp_dir, "source_video.mp4")
+    try:
+        print("[info] 用 yt-dlp 下载视频（该平台 CDN 拒绝普通请求）...", file=sys.stderr)
+        download_via_ytdlp(page_url, video_path, proxy)
+        return sample_frames(video_path, out_dir, interval, max_frames, target, ffmpeg)
+    finally:
+        if tmp_dir:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 def sample_frames(video_path: str, out_dir: str, interval: float, max_frames: int,
                   meta: dict, ffmpeg: str) -> dict:
     """按时间轴逐帧抽取，写入 <out_dir>/frames 与 frames.json。"""

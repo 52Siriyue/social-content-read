@@ -1,6 +1,6 @@
 # douyin-video-read
 
-读取短视频与图文作品内容的 Agent Skill。**一个命令，六个平台**：抖音、小红书、哔哩哔哩、快手、X（Twitter）、YouTube。
+读取短视频与图文作品内容的 Agent Skill。**一个命令，七个平台**：抖音、小红书、哔哩哔哩、快手、X（Twitter）、YouTube、TikTok。
 
 | 级别 | 适用 | 能拿到 | 耗时 | 依赖 |
 | --- | --- | --- | --- | --- |
@@ -24,8 +24,9 @@
 | 快手 | 移动分享页内嵌状态（文案 / 作者 / 互动 / 直链） | 视频直链 + ffmpeg |
 | X | fxtwitter 镜像，回退 vxtwitter | 视频直链 + ffmpeg（CDN 需代理） |
 | YouTube | yt-dlp（元信息 + 人工 / 自动字幕 + 章节），不通时降级 noembed | 建议直接用字幕，抽帧需代理 |
+| TikTok | yt-dlp（元信息 / 作者昵称与 @handle / 互动数据 / 描述） | yt-dlp 下载视频 + ffmpeg（CDN 拒绝普通请求），需代理 |
 
-代理方面，国内四家直连，脚本默认不走代理。YouTube 必须代理。X 的文字靠镜像直连，视频直链要代理。
+代理方面，国内四家直连，脚本默认不走代理。YouTube 与 TikTok 必须代理。X 的文字靠镜像直连，视频直链要代理。
 
 ---
 
@@ -33,7 +34,7 @@
 
 ```bash
 pip install playwright requests Pillow yt-dlp
-# ffmpeg 装进 PATH 或设环境变量 FFMPEG_BIN（小红书 / 快手 / X 抽帧用）
+# ffmpeg 装进 PATH 或设环境变量 FFMPEG_BIN（小红书 / 快手 / X / TikTok 抽帧用）
 # 浏览器优先复用系统已装的 Edge / Chrome，不必执行 playwright install chromium
 ```
 
@@ -71,7 +72,7 @@ SK=<skill 目录>/scripts
 python "$SK/read_content.py" "<分享链接或分享文本>"
 python "$SK/read_content.py" "<链接>" --json
 python "$SK/read_content.py" "<小红书图文链接>" --save-images ./note    # 存图 + 清单
-python "$SK/read_content.py" "<YouTube 链接>" --proxy http://127.0.0.1:7890
+python "$SK/read_content.py" "<YouTube 或 TikTok 链接>" --proxy http://127.0.0.1:7890
 
 # ② L2 取帧（自动选通道）
 python "$SK/capture_frames.py" "<链接>" --out ./out --interval 1.5
@@ -89,7 +90,7 @@ python "$SK/capture_note_images.py" "<抖音链接>" --out ./note
 | 参数 | 说明 |
 | --- | --- |
 | `--interval 1.5` | 采样间隔。字幕约 2–3 秒换一次，1.5 秒能保证不漏，长视频可放宽到 2–3 秒 |
-| `--proxy URL` | YouTube 等海外站点用，不传时用环境变量 `HTTPS_PROXY` |
+| `--proxy URL` | YouTube / TikTok 等海外站点用，不传时用环境变量 `HTTPS_PROXY` |
 | `--save-images DIR` | 把作品图片保存到该目录（去重、转 PNG、写清单） |
 | `--browser auto` | 浏览器：`auto` / `msedge` / `chrome` / `chromium` |
 | `--headed` | 显示浏览器窗口，用于排查反爬或登录墙 |

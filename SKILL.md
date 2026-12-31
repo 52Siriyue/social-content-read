@@ -1,10 +1,10 @@
 ---
 name: douyin-video-read
-description: 读取短视频与图文作品的内容——标题、作者、互动数据、正文简介、官方章节要点，以及逐句口播讲稿（平台自带 CC 字幕，或画面硬字幕 OCR）。支持抖音、小红书、哔哩哔哩、快手、X（Twitter）、YouTube。用户分享其中任一平台的链接或分享口令，希望了解作品讲了什么、提取文案、拿到文字稿时使用。触发词：抖音链接、抖音视频、小红书笔记、B站视频、哔哩哔哩、快手视频、推特、X 推文、YouTube、油管、这个视频讲了什么、提取视频文案、视频转文字、视频字幕、看看这个视频、视频内容。
+description: 读取短视频与图文作品的内容——标题、作者、互动数据、正文简介、官方章节要点，以及逐句口播讲稿（平台自带 CC 字幕，或画面硬字幕 OCR）。支持抖音、小红书、哔哩哔哩、快手、X（Twitter）、YouTube、TikTok。用户分享其中任一平台的链接或分享口令，希望了解作品讲了什么、提取文案、拿到文字稿时使用。触发词：抖音链接、抖音视频、小红书笔记、B站视频、哔哩哔哩、快手视频、推特、X 推文、YouTube、油管、TikTok、抖音国际版、这个视频讲了什么、提取视频文案、视频转文字、视频字幕、看看这个视频、视频内容。
 agent_created: true
 ---
 
-# 读取作品内容（抖音 / 小红书 / 哔哩哔哩 / 快手 / X / YouTube）
+# 读取作品内容（抖音 / 小红书 / 哔哩哔哩 / 快手 / X / YouTube / TikTok）
 
 分三级能力，按需选择：
 
@@ -26,8 +26,9 @@ agent_created: true
 | 快手 | 移动分享页 `window.INIT_STATE`：文案、作者、互动、视频直链 | `offline`：视频直链下载 + ffmpeg 抽帧 |
 | X | `api.fxtwitter.com`（失败回退 `api.vxtwitter.com`）：正文、作者、互动、图片、视频直链 | `offline`：视频直链下载（CDN 需可访问） |
 | YouTube | `yt-dlp`：元信息 + 人工 / 自动字幕 + 章节；不通时降级 `noembed`，只拿到标题 / 作者 / 封面 | 建议直接用字幕；没有字幕时 `page`（需代理） |
+| TikTok | `yt-dlp`：元信息、作者昵称与 `@handle`、播放 / 点赞 / 评论 / 分享、作品描述与话题标签 | `offline`：yt-dlp 下载视频 + ffmpeg 抽帧（CDN 拒绝普通请求） |
 
-**代理**：抖音、小红书、哔哩哔哩、快手直连，脚本默认不走代理。YouTube 必须代理（`--proxy http://127.0.0.1:7890` 或环境变量 `HTTPS_PROXY`）；X 的文字通过镜像直连即可，推文视频直链在 `video.twimg.com`，国内要代理。
+**代理**：抖音、小红书、哔哩哔哩、快手直连，脚本默认不走代理。YouTube 与 TikTok 必须代理（`--proxy http://127.0.0.1:7890` 或环境变量 `HTTPS_PROXY`）；X 的文字通过镜像直连即可，推文视频直链在 `video.twimg.com`，国内要代理。
 
 ## 先判断作品形态
 
@@ -46,7 +47,7 @@ pip install playwright requests Pillow yt-dlp
 # 浏览器优先复用系统已装的 Edge / Chrome，不必执行 playwright install chromium
 ```
 
-- **ffmpeg**：小红书 / 快手 / X 的 `offline` 抽帧要用，装在 PATH 里，或用环境变量 `FFMPEG_BIN` 指定路径。
+- **ffmpeg**：小红书 / 快手 / X / TikTok 的 `offline` 抽帧要用，装在 PATH 里，或用环境变量 `FFMPEG_BIN` 指定路径。
 - **OCR 后端**三选一（`ocr_subtitles.py` 的 `auto` 会按 winrt → tesseract → none 自动挑）：
 
 ```bash
@@ -163,6 +164,14 @@ L2 输出目录内容：`frames/*.jpg`（关键帧）、`frames.json`（时间�
 - 已联网实测（2026-12-31，本机代理 `http://127.0.0.1:3067`）：元信息、9 个章节、人工字幕轨道（含 zh-CN 轨 290 段）、eager 直链均为真数据；`--proxy` 同时传给 yt-dlp 与字幕下载。页面取帧通道 `page` 走 Edge 也通过（1280x720，213 秒）。
 - 实测注意：本机 shell 的 `HTTP_PROXY` 环境变量指向一个不可用端口，不传 `--proxy` 时 requests 会先撞上它再超时；传了 `--proxy` 即可，代理端口以实际监听的为准（本次是 3067）。
 
+### TikTok
+
+- 数据源同样用 `yt-dlp`（TikTok 提取器自带）：标题 / 描述、`uploader`（@handle）、`channel`（昵称）、`uploader_id`、`timestamp`、`view_count / like_count / comment_count / repost_count`、封面、多种清晰度的 `formats`。
+- 话题标签不在 `tags` 里（实测为空），从描述正文里用 `#(\w+)` 抽。
+- **视频 CDN 对 requests 返回 403**：yt-dlp 给出的格式直链（`video/tos/...`）用 Python requests 请求全部 403，但 yt-dlp 自己下载正常。所以 L2 走 `sample_video.download_and_sample_ytdlp`，由 yt-dlp 把视频下到临时目录再交给 ffmpeg。
+- 链接形态：`/@用户/video/<id>`、`/@用户/photo/<id>`、`m.tiktok.com/v/<id>.html`，以及短链 `vm.tiktok.com/xxx`、`vt.tiktok.com/xxx`、`www.tiktok.com/t/xxx`。短链国内直连解析不了，由 `_fetch_tiktok` 带代理跟随重定向再拿 ID。
+- 国内直连不通（连接被重置），无代理时会报错并提示传 `--proxy`。
+
 ### OCR（winrt 后端）
 
 - winrt-py 的重载参数个数与文档不一致（实测 winrt 3.2.1）：`decoder.get_software_bitmap_async()` 必须 0 参，`decoder.get_software_bitmap_converted_async(fmt, alpha)` 必须 2 参，传错个数会**同步**抛 `TypeError: Invalid parameter count`。
@@ -200,3 +209,4 @@ L2 输出目录内容：`frames/*.jpg`（关键帧）、`frames.json`（时间�
 | 2026-12-31 | YouTube aircAruvnKk（代理 3067） | yt-dlp 拿到标题 / 作者 / 2596 万播放 / 57.6 万赞、12 个章节、zh-CN 人工字幕 290 段 |
 | 2026-12-31 | YouTube dQw4w9WgXcQ（代理 3067） | 元信息 18.5 亿播放全对；en 人工字幕 60 段；`capture_frames.py` 走页面取帧 3 帧 1280x720 通过 |
 | 2026-12-31 | X DimaZeniuk/status/2082189529637659082（代理 3067） | fxtwitter 拿到正文 / 作者 / 五项互动 / 视频直链 1072x1080 39.66 秒；offline 下载 20.8MB 抽 5 帧通过 |
+| 2026-12-31 | TikTok @scout2015/video/6718335390845095173（代理 3067） | yt-dlp 拿到昵称 + @handle、播放 16.2 万 / 赞 3.56 万 / 评论 5830 / 分享 2308、描述与 3 个标签；L2 由 yt-dlp 下载 1.5MB 抽 4 帧（720x1280）通过；无代理时报错提示明确 |

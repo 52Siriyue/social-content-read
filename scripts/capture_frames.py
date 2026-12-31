@@ -37,7 +37,7 @@ DOUYIN_MODAL_CLOSE_COORDS = [(763, 167), (800, 170), (1200, 170), (760, 200)]
 CHANNEL_ORDER = ("msedge", "chrome", "chrome-beta", "chromium")
 
 # 这些平台网页端取帧不稳定（登录墙 / 反爬），改走视频直链离线抽帧
-OFFLINE_PLATFORMS = ("xiaohongshu", "kuaishou", "x")
+OFFLINE_PLATFORMS = ("xiaohongshu", "kuaishou", "x", "tiktok")
 
 
 def resolve_target(text: str) -> dict:
@@ -147,6 +147,14 @@ def capture_offline(target: dict, out_dir: str, interval: float, max_frames: int
     import sample_video
     data = fetch_meta.fetch(target["input"], proxy=proxy)
     v = data.get("video") or {}
+    meta = {"platform": target["platform"], "video_id": target["video_id"],
+            "page_url": target["page_url"], "duration": v.get("duration"),
+            "width": v.get("width"), "height": v.get("height")}
+    if target["platform"] == "tiktok" and v.get("via") == "yt-dlp":
+        print(f"[info] TikTok 视频（{v.get('width')}x{v.get('height')}，"
+              f"时长 {v.get('duration')}s）", file=sys.stderr)
+        return sample_video.download_and_sample_ytdlp(
+            data.get("url") or target["page_url"], out_dir, interval, max_frames, meta, proxy)
     if not v.get("url"):
         raise RuntimeError(
             f"{platforms.PLATFORM_LABELS.get(target['platform'], target['platform'])}"

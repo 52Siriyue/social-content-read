@@ -647,6 +647,76 @@ def _fetch_youtube(tgt: dict, proxy: str | None = None) -> dict:
 
 
 # --------------------------------------------------------------------------- #
+# TikTok：yt-dlp（元信息 + 视频下载；国内需代理）
+# --------------------------------------------------------------------------- #
+def _resolve_tiktok_short(tgt: dict, proxy: str | None) -> dict:
+    s = _session(DESKTOP_UA, None, proxy)
+    try:
+        r = s.get(tgt["url"], timeout=25, allow_redirects=True)
+    except Exception as e:
+        raise RuntimeError("TikTok 短链解析失败（国内需要代理，请传 --proxy）：" + str(e)[:120])
+    final = r.url or ""
+    m = re.search(r"/video/(\d{8,})", final)
+    if not m:
+        raise RuntimeError(f"TikTok 短链没有跳到作品页（短链可能已失效，或需要代理）：{final[:90]}")
+    return {"platform": "tiktok", "id": m.group(1), "content_type": "video",
+            "url": final.split("?")[0], "extra": {}}
+
+
+def _fetch_tiktok(tgt: dict, proxy: str | None = None) -> dict:
+    if tgt.get("content_type") == "short":
+        tgt = _resolve_tiktok_short(tgt, proxy)
+    try:
+        import yt_dlp
+    except ImportError:
+        raise RuntimeError("读取 TikTok 需要 yt-dlp：pip install yt-dlp")
+    opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True,
+            "socket_timeout": 25}
+    if proxy:
+        opts["proxy"] = proxy
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(tgt["url"], download=False)
+    except Exception as e:
+        raise RuntimeError("TikTok 读取失败（国内访问 TikTok 需要代理，可传 --proxy "
+                           "或设置 HTTPS_PROXY）：" + str(e)[:180])
+    if not info:
+        raise RuntimeError("yt-dlp 没有返回 TikTok 作品信息")
+    desc = (info.get("description") or "").strip()
+    ctype = "image" if tgt.get("content_type") == "photo" else "video"
+    data = _base("tiktok", info.get("id") or tgt["id"], tgt["url"], ctype)
+    tags, seen = [], set()
+    for tg in re.findall(r"#([A-Za-z0-9_\u4e00-\u9fff]+)", desc):
+        if tg.lower() not in seen:
+            seen.add(tg.lower())
+            tags.append(tg)
+    stats = {k: v for k, v in {
+        "播放": info.get("view_count"), "点赞": info.get("like_count"),
+        "评论": info.get("comment_count"), "分享": info.get("repost_count"),
+        "收藏": info.get("collect_count"),
+    }.items() if v is not None}
+    data.update({
+        "title": _first_line(desc or info.get("title") or "", 80),
+        "author": info.get("channel") or info.get("uploader") or "",
+        "author_id": info.get("uploader") or "",
+        "publish_time": _fmt_ts(info.get("timestamp")) if info.get("timestamp") else "",
+        "stats": stats,
+        "desc": desc,
+        "tags": tags[:15],
+        "video": {"url": None, "duration": info.get("duration"),
+                  "width": info.get("width"), "height": info.get("height"),
+                  "thumbnail": info.get("thumbnail"), "via": "yt-dlp"},
+    })
+    if info.get("thumbnail"):
+        data["images"] = [{"url": info["thumbnail"]}]
+    data["notes"].append("TikTok 国内无法直连，读取需要可用代理（--proxy）；"
+                         "视频 CDN 直链对普通请求返回 403，L2 抽帧由 yt-dlp 下载后再交给 ffmpeg。")
+    if not stats:
+        data["notes"].append("TikTok 这次没有拿到互动数据，可能是代理不稳定或作品受限，可稍后重试。")
+    return data
+
+
+# --------------------------------------------------------------------------- #
 # 统一入口
 # --------------------------------------------------------------------------- #
 _ADAPTERS = {
@@ -656,6 +726,7 @@ _ADAPTERS = {
     "kuaishou": _fetch_kuaishou,
     "x": _fetch_x,
     "youtube": _fetch_youtube,
+    "tiktok": _fetch_tiktok,
 }
 
 
@@ -684,7 +755,8 @@ def render_markdown(d: dict, max_comments: int = 10) -> str:
     meta = [f"**平台**：{PLATFORM_LABELS.get(d['platform'], d['platform'])}",
             f"**ID**：{d['id']}"]
     if d.get("author"):
-        a = d["author"] + (f"（@{d['author_id']}）" if d.get("author_id") and d["platform"] == "x" else "")
+        a = d["author"] + (f"（@{d['author_id']}）"
+                           if d.get("author_id") and d["platform"] in ("x", "tiktok") else "")
         meta.append(f"**作者**：{a}")
     if d.get("publish_time"):
         meta.append(f"**发布**：{d['publish_time']}")
@@ -762,6 +834,8 @@ def _image_headers(platform: str) -> dict:
         h["Referer"] = "https://www.kuaishou.com/"
     elif platform == "bilibili":
         h["Referer"] = "https://www.bilibili.com/"
+    elif platform == "tiktok":
+        h["Referer"] = "https://www.tiktok.com/"
     return h
 
 

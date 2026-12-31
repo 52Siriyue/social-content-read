@@ -4,6 +4,36 @@
 
 ---
 
+## v2.1 — 2026-12-31
+
+### 新增：TikTok 支持（第七个平台）
+
+- `scripts/platforms.py`：新增 `tiktok` 平台识别，覆盖 `/@用户/video/<id>`、`/@用户/photo/<id>`、`m.tiktok.com/v/<id>.html`，以及短链 `vm.tiktok.com`、`vt.tiktok.com`、`www.tiktok.com/t/xxx`（短链标记 `content_type=short`，留到抓取阶段带代理解析）。
+- `scripts/fetch_meta.py`：新增 `_fetch_tiktok`，用 yt-dlp 取元信息、作者昵称与 @handle、发布、播放 / 点赞 / 评论 / 分享、描述，话题标签从描述里用 `#(\w+)` 抽取；短链先带代理跟随重定向拿到作品 ID 再抓取。
+- `scripts/sample_video.py`：新增 `download_via_ytdlp` 与 `download_and_sample_ytdlp`。
+- `scripts/capture_frames.py`：`OFFLINE_PLATFORMS` 加入 `tiktok`，`capture_offline` 对 TikTok 改走 yt-dlp 下载后再抽帧。
+
+### 关键实测结论
+
+- TikTok 的视频 CDN（`v16-webapp-prime.us.tiktok.com/video/tos/...`）对 requests 请求全部返回 **403**，即使带上从 yt-dlp 拿到的格式直链、UA 与 Referer 也一样；但 **yt-dlp 自己下载正常**。所以 TikTok 的 L2 不能复用「requests 下直链」的旧路，必须由 yt-dlp 下载。
+- 第三方接口 `tikwm.com/api/?url=...` 能返回结构化数据和可下载的播放地址，但属于非官方服务，不作主路径。
+- 页面内嵌 `__UNIVERSAL_DATA_FOR_REHYDRATION__` 的 `webapp.video-detail.itemInfo.itemStruct` 也有完整元信息与播放地址，同样因为 CDN 403 用不上，仅作备选参考。
+
+### 验证（真实链接，代理 127.0.0.1:3067）
+
+| 阶段 | 结果 |
+| --- | --- |
+| L1 读取 | 拿到 @scout2015（Scout, Suki & Stella）、发布 2019-07-27 21:32、播放 161900 / 点赞 35600 / 评论 5830 / 分享 2308、描述与 3 个标签，耗时约 3.5 秒 |
+| L2 抽帧 | `capture_frames.py` 自动走 offline：yt-dlp 下载 1.5MB、720x1280、时长 10 秒，抽 4 帧通过 |
+| 无代理 | 连接被重置，输出明确报错并提示传 `--proxy` |
+
+### 未实测项
+
+- TikTok 图文作品（`/photo/<id>`）的读取
+- TikTok 短链实际跳转（本机没有可用样本，只验证了识别与解析入口）
+
+---
+
 ## v2.0 — 2026-12-31
 
 ### 新增：从小红书 / 哔哩哔哩 / 快手 / X / YouTube 读取内容

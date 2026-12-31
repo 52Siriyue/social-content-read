@@ -27,7 +27,7 @@ DESKTOP_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 MOBILE_UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) "
              "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")
 
-SUPPORTED = ("douyin", "xiaohongshu", "bilibili", "kuaishou", "x", "youtube")
+SUPPORTED = ("douyin", "xiaohongshu", "bilibili", "kuaishou", "x", "youtube", "tiktok")
 PLATFORM_LABELS = {
     "douyin": "抖音",
     "xiaohongshu": "小红书",
@@ -35,6 +35,7 @@ PLATFORM_LABELS = {
     "kuaishou": "快手",
     "x": "X",
     "youtube": "YouTube",
+    "tiktok": "TikTok",
 }
 
 _URL_RE = re.compile(r"https?://[^\s\u201c\u201d\u3002，。；;）)]+")
@@ -161,6 +162,31 @@ def _detect_youtube(url: str) -> dict:
             "url": f"https://www.youtube.com/watch?v={vid}", "extra": {}}
 
 
+def _detect_tiktok(url: str, text: str) -> dict:
+    """TikTok 链接识别。短链（vm./vt.tiktok.com）直连不通时代理解析交给 fetch 阶段，
+    这里保留短链本身并标记 content_type=short。"""
+    host = re.sub(r"^https?://", "", url).split("/")[0].lower()
+    if host.startswith(("vm.", "vt.")) or re.search(r"tiktok\.com/t/", url):
+        code = url.split("?")[0].rstrip("/").rsplit("/", 1)[-1]
+        return {"platform": "tiktok", "id": code, "content_type": "short",
+                "url": url, "extra": {}}
+    clean = url.split("?")[0]
+    m = re.search(r"/video/(\d{8,})", clean)
+    kind = "video"
+    if not m:
+        m = re.search(r"/photo/(\d{8,})", clean)
+        kind = "photo"
+    if not m:
+        m = re.search(r"/(\d{15,})", clean)
+        kind = "video"
+    if not m:
+        raise ValueError(f"无法从 {url} 解析 TikTok 作品 ID（需要 /@用户/video/<数字ID> 形式的链接）")
+    vid = m.group(1)
+    canon = clean if "/@" in clean else f"https://www.tiktok.com/video/{vid}"
+    return {"platform": "tiktok", "id": vid, "content_type": kind,
+            "url": canon, "extra": {}}
+
+
 def detect(text: str) -> dict:
     """从分享文本 / 链接 / 裸 ID 识别平台并规范化。"""
     text = (text or "").strip()
@@ -187,6 +213,8 @@ def detect(text: str) -> dict:
         return _detect_x(url)
     if "youtube" in host or host == "youtu.be":
         return _detect_youtube(url)
+    if "tiktok" in host:
+        return _detect_tiktok(url, text)
     raise ValueError(
         f"暂不支持的平台：{host}。当前支持："
         + "、".join(PLATFORM_LABELS[p] for p in SUPPORTED))
