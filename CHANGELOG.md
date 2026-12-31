@@ -8,7 +8,7 @@
 
 ### 更名：douyin-video-read 改为 social-content-read
 
-- GitHub 仓库名、本地技能目录、`SKILL.md` 的 `name`、`README.md` 标题与 clone 路径统一改为 `social-content-read`，突出社交平台内容读取的定位，与新覆盖的七平台能力对齐。
+- GitHub 仓库名、本地技能目录、`SKILL.md` 的 `name`、`README.md` 标题与 clone 路径统一改为 `social-content-read`，突出社交平台内容读取的定位，与新覆盖的七平台能力对齐。中文名定为“社交平台内容读取”，“平台”二字不省略，与覆盖的七个平台对应。
 - 新仓库地址：https://github.com/52Siriyue/social-content-read
 - 旧地址会 301 重定向到新地址。已经 clone 过的本地仓库执行一次 `git remote set-url origin https://github.com/52Siriyue/social-content-read.git` 即可。
 - 脚本入口、CLI 参数、输出格式均无变化；`read_douyin.py` 旧入口继续保留。

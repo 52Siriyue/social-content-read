@@ -4,7 +4,7 @@ description: 读取短视频与图文作品的内容——标题、作者、互�
 agent_created: true
 ---
 
-# 读取作品内容（抖音 / 小红书 / 哔哩哔哩 / 快手 / X / YouTube / TikTok）
+# 社交平台内容读取（抖音 / 小红书 / 哔哩哔哩 / 快手 / X / YouTube / TikTok）
 
 分三级能力，按需选择：
 

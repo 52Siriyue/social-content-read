@@ -1,6 +1,6 @@
-# social-content-read
+# social-content-read 社交平台内容读取
 
-读取短视频与图文作品内容的 Agent Skill。**一个命令，七个平台**：抖音、小红书、哔哩哔哩、快手、X（Twitter）、YouTube、TikTok。
+社交平台内容读取 Agent Skill。**一个命令，七个平台**：抖音、小红书、哔哩哔哩、快手、X（Twitter）、YouTube、TikTok。
 
 | 级别 | 适用 | 能拿到 | 耗时 | 依赖 |
 | --- | --- | --- | --- | --- |
