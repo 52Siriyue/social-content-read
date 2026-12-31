@@ -1,6 +1,6 @@
 ---
 name: douyin-video-read
-description: 读取短视频与图文作品的内容——标题、作者、互动数据、正文简介、官方章节要点，以及逐句口播讲稿（平台自带 CC 字幕，或画面硬字幕 OCR）。支持抖音、小红书、哔哩哔哩、快手、X（Twitter）、YouTube、TikTok。用户分享其中任一平台的链接或分享口令，希望了解作品讲了什么、提取文案、拿到文字稿时使用。触发词：抖音链接、抖音视频、小红书笔记、B站视频、哔哩哔哩、快手视频、推特、X 推文、YouTube、油管、TikTok、抖音国际版、这个视频讲了什么、提取视频文案、视频转文字、视频字幕、看看这个视频、视频内容。
+description: 读取短视频与图文作品的内容——标题、作者、互动数据、正文简介、官方章节要点，以及逐句口播讲稿（平台自带 CC 字幕，或画面硬字幕 OCR），外文内容自动翻译成中文。支持抖音、小红书、哔哩哔哩、快手、X（Twitter）、YouTube、TikTok。用户分享其中任一平台的链接或分享口令，希望了解作品讲了什么、提取文案、拿到文字稿、翻译成中文时使用。触发词：抖音链接、抖音视频、小红书笔记、B站视频、哔哩哔哩、快手视频、推特、X 推文、YouTube、油管、TikTok、抖音国际版、这个视频讲了什么、提取视频文案、视频转文字、视频字幕、看看这个视频、视频内容、翻译、自动翻译、译成中文、翻译字幕。
 agent_created: true
 ---
 
@@ -10,7 +10,7 @@ agent_created: true
 
 | 级别 | 能拿到 | 耗时 | 用什么 |
 | --- | --- | --- | --- |
-| **L1 摘要** | 标题、作者、发布时间、互动数据、正文 / 简介、标签、评论摘录；抖音额外有官方 AI 章节要点；B 站 / YouTube 有 CC 字幕时直接附字幕稿 | 抖音 15-30 秒；其余 1-10 秒 | `scripts/read_content.py` |
+| **L1 摘要** | 标题、作者、发布时间、互动数据、正文 / 简介、标签、评论摘录；抖音额外有官方 AI 章节要点；B 站 / YouTube 有 CC 字幕时直接附字幕稿；**外文内容自动译成中文并保留原文对照** | 抖音 15-30 秒；其余 1-10 秒 | `scripts/read_content.py` |
 | **L2 视频** | 画面关键帧 + 逐句口播讲稿（画面硬字幕 OCR，带时间戳） | 10 秒到 5 分钟 | `scripts/capture_frames.py` + `scripts/ocr_subtitles.py` |
 | **L2 图文** | 轮播 / 笔记图片（去重、按序命名）+ 标题 / 作者 / 互动数 | 抖音约 1 分钟；小红书等几秒 | 抖音 `capture_note_images.py`；其余 `read_content.py --save-images <目录>` |
 
@@ -29,6 +29,19 @@ agent_created: true
 | TikTok | `yt-dlp`：元信息、作者昵称与 `@handle`、播放 / 点赞 / 评论 / 分享、作品描述与话题标签 | `offline`：yt-dlp 下载视频 + ffmpeg 抽帧（CDN 拒绝普通请求） |
 
 **代理**：抖音、小红书、哔哩哔哩、快手直连，脚本默认不走代理。YouTube 与 TikTok 必须代理（`--proxy http://127.0.0.1:7890` 或环境变量 `HTTPS_PROXY`）；X 的文字通过镜像直连即可，推文视频直链在 `video.twimg.com`，国内要代理。
+
+**翻译引擎**：有代理时按 Google → Bing → MyMemory 降级，无代理时 Bing（`cn.bing.com`，国内直连）→ MyMemory。都不需要 API Key。
+
+## 自动翻译（默认开启）
+
+外文内容（YouTube / TikTok / X，或任何平台的英文、日文等字段）在 L1 读取时自动译成简体中文，原本就是中文的内容不触发，输出和以前完全一样。
+
+- **字段级判断**：标题、正文、官方总述、引用推文、章节名与要点、字幕逐条、评论逐条各自判断语种；已是目标语言的字段不动，纯音乐符号这类没有文字的片段跳过，所以“英文标题 + 中文字幕”的视频只会翻标题。
+- **原文保留**：JSON 里原文字段不动，译文放在 `translation` 对象（含 `target / engine / detected`）；Markdown 里译文在前，原文用 `> 原文：` 附后，`--translated-only` 可只显示译文。
+- **换目标语言**：`--to en` / `--to ja` / `--to ko` 等，中文内容也能译成外文。
+- **开关**：`--no-translate` 关闭；`--translate` 强制翻译（内容已是目标语言也翻）。
+- **单独用**：`python "$SK/translate.py" "Hello world"`，或 `echo "..." | python "$SK/translate.py" -`，`--to` 改方向，`--engine google|bing|mymemory` 指定引擎。
+- 翻译失败只在 stderr 打 `[warn]`，不影响原文输出；所有引擎都失败时才报错。
 
 ## 先判断作品形态
 
@@ -75,11 +88,17 @@ pip install pytesseract   # 可选，装了会自动优先走 Python 接口
 ```bash
 SK=<本 skill 的绝对路径>/scripts
 
-# ① L1：所有平台统一入口（Markdown 或 JSON）
+# ① L1：所有平台统一入口（Markdown 或 JSON；外文默认自动译成中文）
 python "$SK/read_content.py" "<分享链接或分享文本>"
 python "$SK/read_content.py" "<链接>" --json
 python "$SK/read_content.py" "<小红书图文链接>" --save-images "<输出目录>"   # 顺便存图
 python "$SK/read_content.py" "<YouTube 链接>" --proxy http://127.0.0.1:7890
+python "$SK/read_content.py" "<链接>" --to en              # 译成英文（默认 zh-CN）
+python "$SK/read_content.py" "<链接>" --no-translate       # 不翻译
+python "$SK/read_content.py" "<链接>" --translated-only    # 只看译文
+
+# ①.5 单独翻译一段文字或 stdin
+python "$SK/translate.py" "Hello world, this is a test."
 
 # ② L2 视频：取帧（自动选通道：抖音 / B 站 page，小红书 / 快手 / X offline）
 python "$SK/capture_frames.py" "<链接>" --out "<输出目录>" --interval 1.5
@@ -112,6 +131,7 @@ L2 输出目录内容：`frames/*.jpg`（关键帧）、`frames.json`（时间�
 8. **浏览器默认 `--no-proxy-server`**，传 `--proxy` 才改为 `--proxy-server`；`requests` / `yt-dlp` 同理。
 9. **OCR 需要 BGRA8 格式**，必须显式转换，否则抛异常。
 10. **竖屏自动裁剪**：`ocr_subtitles.py` 按首帧比例自动选裁剪区，横屏 top 0.22 / bottom 0.24，竖屏 top 0.28 / bottom 0.35。仍可用 `--top` / `--bottom` 手动覆盖。
+11. **自动翻译在 `translate.py`，只新增译文、不改原字段**：`translate_data()` 按字段收集要翻的文本（`guess_lang()` 粗判语种，已是目标语言就跳过），交给 `Translator.translate_docs()`。多行文本按行拆开成批送译，再按原行数与空行位置拼回；Bing 返回行数不符会折半重试，仍不符才逐行；某引擎任一批失败就整套降级下一家，不能错位硬拼。引擎细节：Bing 必须走 `cn.bing.com`（`www.bing.com` 会 302 且 POST 跟随拿不到 body），且令牌来自翻译页的 `IG` / `data-iid` / `params_AbusePreventionHelper`；Google `clients5` 只支持 GET，长行要切到 500 字以内避免 URL 过长。新增平台只要沿用统一字段，翻译层不用动。
 
 ## 各平台要点与坑（都来自实测）
 
@@ -210,3 +230,9 @@ L2 输出目录内容：`frames/*.jpg`（关键帧）、`frames.json`（时间�
 | 2026-12-31 | YouTube dQw4w9WgXcQ（代理 3067） | 元信息 18.5 亿播放全对；en 人工字幕 60 段；`capture_frames.py` 走页面取帧 3 帧 1280x720 通过 |
 | 2026-12-31 | X DimaZeniuk/status/2082189529637659082（代理 3067） | fxtwitter 拿到正文 / 作者 / 五项互动 / 视频直链 1072x1080 39.66 秒；offline 下载 20.8MB 抽 5 帧通过 |
 | 2026-12-31 | TikTok @scout2015/video/6718335390845095173（代理 3067） | yt-dlp 拿到昵称 + @handle、播放 16.2 万 / 赞 3.56 万 / 评论 5830 / 分享 2308、描述与 3 个标签；L2 由 yt-dlp 下载 1.5MB 抽 4 帧（720x1280）通过；无代理时报错提示明确 |
+| 2026-12-31 | 自动翻译：YouTube dQw4w9WgXcQ（代理） | Google 引擎，标题 / 简介 / 60 段字幕全部译成中文，60 条原文逐条对照 |
+| 2026-12-31 | 自动翻译：YouTube aircAruvnKk（代理） | 英文标题与 12 个章节译成中文（章节中英并列），290 段中文字幕未被重复翻译 |
+| 2026-12-31 | 自动翻译：X DimaZeniuk/status/2082189529637659082（直连） | Bing 引擎，标题与正文译出，原文作引用附后 |
+| 2026-12-31 | 自动翻译：TikTok @scout2015（代理 3067） | Google 引擎，标题 / 描述译成中文，标签保留原样 |
+| 2026-12-31 | 自动翻译：小红书与抖音中文内容（回归） | 语种判定为 zh，不触发翻译，输出与未加翻译前一致 |
+| 2026-12-31 | 自动翻译：小红书中文标题 `--to en` | Bing 引擎，标题 / 简介译成英文 |

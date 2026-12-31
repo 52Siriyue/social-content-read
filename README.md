@@ -4,7 +4,7 @@
 
 | 级别 | 适用 | 能拿到 | 耗时 | 依赖 |
 | --- | --- | --- | --- | --- |
-| **L1 摘要** | 全平台 | 标题、作者、发布时间、互动数据、正文 / 简介、标签、评论摘录。抖音另有官方 AI 章节要点，B 站 / YouTube 有 CC 字幕时直接附字幕稿 | 1–30 秒 | 只要 Python |
+| **L1 摘要** | 全平台 | 标题、作者、发布时间、互动数据、正文 / 简介、标签、评论摘录。抖音另有官方 AI 章节要点，B 站 / YouTube 有 CC 字幕时直接附字幕稿。**外文内容自动译成简体中文并保留原文对照** | 1–30 秒 | 只要 Python |
 | **L2 视频** | 全平台 | 画面关键帧 + 逐句口播讲稿（画面硬字幕 OCR，带时间戳） | 10 秒–5 分钟 | + ffmpeg（小红书 / 快手 / X）+ OCR 后端 |
 | **L2 图文** | 抖音图文、小红书图文、快手图集 | 轮播图片（去重、按序命名）+ 标题 / 作者 / 互动数 | 几秒–1 分钟 | 只要 Python |
 
@@ -27,6 +27,8 @@
 | TikTok | yt-dlp（元信息 / 作者昵称与 @handle / 互动数据 / 描述） | yt-dlp 下载视频 + ffmpeg（CDN 拒绝普通请求），需代理 |
 
 代理方面，国内四家直连，脚本默认不走代理。YouTube 与 TikTok 必须代理。X 的文字靠镜像直连，视频直链要代理。
+
+自动翻译默认开启：外文标题、简介、章节、字幕、评论自动译成简体中文，中文内容不受影响。翻译引擎不需要 Key，有代理时按 Google → Bing → MyMemory 降级，无代理时 Bing 直连 → MyMemory。
 
 ---
 
@@ -68,11 +70,15 @@ git clone https://github.com/52Siriyue/douyin-video-read.git \
 ```bash
 SK=<skill 目录>/scripts
 
-# ① L1（所有平台统一入口）
+# ① L1（所有平台统一入口，外文默认自动译成中文）
 python "$SK/read_content.py" "<分享链接或分享文本>"
 python "$SK/read_content.py" "<链接>" --json
 python "$SK/read_content.py" "<小红书图文链接>" --save-images ./note    # 存图 + 清单
 python "$SK/read_content.py" "<YouTube 或 TikTok 链接>" --proxy http://127.0.0.1:7890
+python "$SK/read_content.py" "<链接>" --to en          # 译成英文；--no-translate 关闭；--translated-only 只看译文
+
+# ①.5 单独翻译一段文字
+python "$SK/translate.py" "Hello world, this is a test."
 
 # ② L2 取帧（自动选通道）
 python "$SK/capture_frames.py" "<链接>" --out ./out --interval 1.5
@@ -91,6 +97,9 @@ python "$SK/capture_note_images.py" "<抖音链接>" --out ./note
 | --- | --- |
 | `--interval 1.5` | 采样间隔。字幕约 2–3 秒换一次，1.5 秒能保证不漏，长视频可放宽到 2–3 秒 |
 | `--proxy URL` | YouTube / TikTok 等海外站点用，不传时用环境变量 `HTTPS_PROXY` |
+| `--to LANG` | 翻译目标语言，默认 `zh-CN`，支持 `en` / `ja` / `ko` 等 |
+| `--no-translate` | 关闭自动翻译；`--translate` 强制翻译（已是目标语言也翻） |
+| `--translated-only` | Markdown 只显示译文，不附原文对照 |
 | `--save-images DIR` | 把作品图片保存到该目录（去重、转 PNG、写清单） |
 | `--browser auto` | 浏览器：`auto` / `msedge` / `chrome` / `chromium` |
 | `--headed` | 显示浏览器窗口，用于排查反爬或登录墙 |

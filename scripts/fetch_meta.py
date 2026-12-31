@@ -748,10 +748,15 @@ def fetch(text: str, proxy: str | None = None) -> dict:
 # --------------------------------------------------------------------------- #
 # 渲染
 # --------------------------------------------------------------------------- #
-def render_markdown(d: dict, max_comments: int = 10) -> str:
+def render_markdown(d: dict, max_comments: int = 10, show_original: bool = True) -> str:
+    tn = d.get("translation") or {}
     L: list[str] = []
-    L.append(f"# {d.get('title') or '(无标题)'}")
+    title = tn.get("title") or d.get("title") or "(无标题)"
+    L.append(f"# {title}")
     L.append("")
+    if show_original and tn.get("title") and d.get("title") and tn["title"] != d["title"]:
+        L.append(f"原标题：{d['title']}")
+        L.append("")
     meta = [f"**平台**：{PLATFORM_LABELS.get(d['platform'], d['platform'])}",
             f"**ID**：{d['id']}"]
     if d.get("author"):
@@ -762,40 +767,90 @@ def render_markdown(d: dict, max_comments: int = 10) -> str:
         meta.append(f"**发布**：{d['publish_time']}")
     if d.get("stats"):
         meta.append("**数据**：" + " / ".join(f"{k} {v}" for k, v in d["stats"].items()))
+    if tn:
+        tgt = f"{tn.get('detected') or '自动'} → {tn.get('target')}（{tn.get('engine')}）"
+        meta.append(f"**翻译**：{tgt}")
     L.append("　|　".join(meta))
     if d.get("url"):
         L.append("")
         L.append(f"原链接：{d['url']}")
     L.append("")
 
+    def _bi(orig: str, translated: str) -> list[str]:
+        """译文在前、原文在后（blockquote），原文缺省时只给原文。"""
+        if translated and translated != orig:
+            out = [translated, ""]
+            if show_original and orig:
+                out.append("> 原文：")
+                out += ["> " + ln if ln.strip() else ">" for ln in orig.splitlines()]
+                out.append("")
+            return out
+        return [orig, ""]
+
     if d.get("official_summary"):
-        L += ["## 内容总述", "", d["official_summary"], ""]
+        L += ["## 内容总述", ""]
+        L += _bi(d["official_summary"], tn.get("official_summary") or "")
     if d.get("chapters"):
         L += ["## 章节要点", "", "| 时间 | 章节 | 要点 |", "| --- | --- | --- |"]
-        for c in d["chapters"]:
-            L.append(f"| {c.get('time', '')} | {c.get('name', '')} | {c.get('desc', '')} |")
+        tch = tn.get("chapters") or []
+        for i, c in enumerate(d["chapters"]):
+            name = c.get("name", "")
+            desc = c.get("desc", "")
+            tc = tch[i] if i < len(tch) else {}
+            tname = (tc.get("name") or "").strip()
+            tdesc = (tc.get("desc") or "").strip()
+            if tname and tname != name:
+                name = f"{tname}（{name}）" if show_original and name else tname
+            else:
+                name = tname or name
+            if tdesc and tdesc != desc:
+                desc = f"{tdesc}（{desc}）" if show_original and desc else tdesc
+            else:
+                desc = tdesc or desc
+            L.append(f"| {c.get('time', '')} | {name} | {desc} |")
         L.append("")
     if d.get("desc"):
         heading = "推文正文" if d["platform"] == "x" else "内容简介"
-        L += [f"## {heading}", "", d["desc"], ""]
+        L += [f"## {heading}", ""]
+        L += _bi(d["desc"], tn.get("desc") or "")
     if d.get("quote_text"):
-        L += ["## 引用的推文", "", d["quote_text"], ""]
+        L += ["## 引用的推文", ""]
+        L += _bi(d["quote_text"], tn.get("quote_text") or "")
     if d.get("tags"):
         L += ["**标签**：" + "  ".join(f"#{t}" for t in d["tags"]), ""]
 
     tr = d.get("transcript")
     if tr and tr.get("segments"):
-        L += [f"## 字幕稿（{tr.get('source', '')}"
-              + (f" · {tr['lang']}" if tr.get("lang") else "") + "）", ""]
-        for sg in tr["segments"]:
-            L.append(f"**[{_secs_fmt(sg['t'])}]** {sg['text']}")
+        tseg = ((tn.get("transcript") or {}).get("segments")) or []
+        t_changed = any(
+            i < len(tseg) and (tseg[i].get("text") or "").strip()
+            and (tseg[i].get("text") or "").strip() != sg["text"]
+            for i, sg in enumerate(tr["segments"]))
+        head = f"## 字幕稿（{tr.get('source', '')}"
+        if tr.get("lang"):
+            head += f" · {tr['lang']}"
+        if t_changed:
+            head += f" → {tn.get('target')}"
+        L += [head + "）", ""]
+        for i, sg in enumerate(tr["segments"]):
+            orig = sg["text"]
+            trans = ((tseg[i].get("text") if i < len(tseg) else "") or "").strip()
+            L.append(f"**[{_secs_fmt(sg['t'])}]** {trans or orig}")
+            if trans and trans != orig and show_original:
+                L.append(f"> 原文：{orig}")
             L.append("")
 
     if d.get("comments"):
         L += ["## 评论摘录", ""]
-        for c in d["comments"][:max_comments]:
+        tcm = tn.get("comments") or []
+        for i, c in enumerate(d["comments"][:max_comments]):
+            orig = c.get("text", "")
+            trans = ((tcm[i].get("text") if i < len(tcm) else "") or "").strip()
+            shown = trans or orig
+            if trans and trans != orig and show_original and orig:
+                shown = f"{trans}（原文：{orig}）"
             tail = f"（赞 {c['likes']}）" if c.get("likes") else ""
-            L.append(f"- **{c.get('author') or '匿名'}**：{c.get('text', '')}{tail}")
+            L.append(f"- **{c.get('author') or '匿名'}**：{shown}{tail}")
         L.append("")
 
     v = d.get("video")
