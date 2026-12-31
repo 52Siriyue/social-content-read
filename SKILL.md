@@ -152,6 +152,7 @@ L2 输出目录内容：`frames/*.jpg`（关键帧）、`frames.json`（时间�
 - x.com 本身国内不可直连，且匿名访问受登录墙限制；**用公开镜像**：`https://api.fxtwitter.com/status/<id>`（没有用户名也能用）、`https://api.fxtwitter.com/<用户名>/status/<id>`；失败回退 `https://api.vxtwitter.com/<用户名或 i>/status/<id>`。
 - fxtwitter 字段：`tweet.text / likes / retweets / replies / bookmarks / views / created_timestamp`，媒体在 `tweet.media.photos[]` 与 `tweet.media.videos[]`，引用推文在 `tweet.quote`。
 - 推文视频直链 `video.twimg.com/...mp4`，国内要代理才能下载；`offline` 抽帧会先确认拿到直链再下载。
+- 已联网实测（2026-12-31）：`DimaZeniuk/status/2082189529637659082` 拿到正文、点赞 8013 / 转发 985 / 回复 353 / 收藏 1092 / 观看 174 万，视频直链 1072x1080、39.66 秒、20.8MB，`--proxy` 下抽 5 帧通过。不带 `--proxy` 时文字部分直连镜像仍可用，但视频下载会失败。
 
 ### YouTube
 
@@ -159,7 +160,8 @@ L2 输出目录内容：`frames/*.jpg`（关键帧）、`frames.json`（时间�
 - 字幕选轨：人工优先于自动；语言按 `zh-Hans, zh-CN, zh, zh-Hant, zh-TW, en, en-US, en-GB` 再兜底任意语言；格式优先 `json3`，其次 `srv1` / `srv3` / `vtt`。
 - 字幕地址是带签名的 timedtext，使用 yt-dlp 返回的 `url` 直接 GET，不要自己拼参数。
 - 国内直连必失败；`--proxy` 会同时传给 yt-dlp 与字幕下载。没有任何代理时降级 `noembed.com/embed?url=...`，只保证标题 / 作者 / 封面，并明确提示缺什么。
-- 本机（无代理环境）只验证了降级路径；yt-dlp 完整路径与字幕解析用合成样例做了单测，未联网实测。
+- 已联网实测（2026-12-31，本机代理 `http://127.0.0.1:3067`）：元信息、9 个章节、人工字幕轨道（含 zh-CN 轨 290 段）、eager 直链均为真数据；`--proxy` 同时传给 yt-dlp 与字幕下载。页面取帧通道 `page` 走 Edge 也通过（1280x720，213 秒）。
+- 实测注意：本机 shell 的 `HTTP_PROXY` 环境变量指向一个不可用端口，不传 `--proxy` 时 requests 会先撞上它再超时；传了 `--proxy` 即可，代理端口以实际监听的为准（本次是 3067）。
 
 ### OCR（winrt 后端）
 
@@ -194,4 +196,7 @@ L2 输出目录内容：`frames/*.jpg`（关键帧）、`frames.json`（时间�
 | 2026-12-31 | 小红书图文笔记 69d7499c0000000023023c48 | L1 拿到标题、作者、正文、9 张图；`--save-images` 落盘 9 张 PNG |
 | 2026-12-31 | 快手 3xk9dqimnd9fmve（27 秒竖屏） | L1 拿到文案、作者、播放 99 万 / 赞 2.8 万；offline 下载 11.7MB 得 10 帧；OCR 去重后 3 条字幕；竖屏自动裁剪生效 |
 | 2026-12-31 | X jack/status/20 | fxtwitter 拿到正文、作者、点赞 / 转发 / 回复 / 收藏；`/status/<id>` 不带用户名也可用 |
-| 2026-12-31 | YouTube dQw4w9WgXcQ（无代理） | yt-dlp 报 SSL EOF，自动降级 noembed 拿到标题 / 作者 / 封面并提示缺字幕；有代理的字幕路径未联网实测 |
+| 2026-12-31 | YouTube dQw4w9WgXcQ（无代理） | yt-dlp 报 SSL EOF，自动降级 noembed 拿到标题 / 作者 / 封面并提示缺字幕 |
+| 2026-12-31 | YouTube aircAruvnKk（代理 3067） | yt-dlp 拿到标题 / 作者 / 2596 万播放 / 57.6 万赞、12 个章节、zh-CN 人工字幕 290 段 |
+| 2026-12-31 | YouTube dQw4w9WgXcQ（代理 3067） | 元信息 18.5 亿播放全对；en 人工字幕 60 段；`capture_frames.py` 走页面取帧 3 帧 1280x720 通过 |
+| 2026-12-31 | X DimaZeniuk/status/2082189529637659082（代理 3067） | fxtwitter 拿到正文 / 作者 / 五项互动 / 视频直链 1072x1080 39.66 秒；offline 下载 20.8MB 抽 5 帧通过 |
