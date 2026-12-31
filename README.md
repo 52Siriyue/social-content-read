@@ -1,6 +1,10 @@
 # social-content-read 社交平台内容读取
 
+![social-content-read](assets/social-preview.png)
+
 社交平台内容读取 Agent Skill。**一个命令，七个平台**：抖音、小红书、哔哩哔哩、快手、X（Twitter）、YouTube、TikTok。
+
+**English**: social-content-read is an Agent Skill that pulls the full content of a post from seven platforms with one command: Douyin, Xiaohongshu (RedNote), Bilibili, Kuaishou, X (Twitter), YouTube and TikTok. L1 returns metadata, description, captions and chapters. L2 extracts keyframes and OCRs burned-in subtitles into a timestamped transcript. Foreign-language content is automatically translated into Simplified Chinese with the original kept alongside. Built on the open Agent Skills format (SKILL.md + scripts), so WorkBuddy, Claude Code, Codex, Cursor and other compatible agents can load it. Full setup and usage are in [SKILL.md](SKILL.md).
 
 | 级别 | 适用 | 能拿到 | 耗时 | 依赖 |
 | --- | --- | --- | --- | --- |
