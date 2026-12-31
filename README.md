@@ -1,4 +1,4 @@
-# douyin-video-read
+# social-content-read
 
 读取短视频与图文作品内容的 Agent Skill。**一个命令，七个平台**：抖音、小红书、哔哩哔哩、快手、X（Twitter）、YouTube、TikTok。
 
@@ -59,8 +59,8 @@ pip install pytesseract
 装 skill：
 
 ```bash
-git clone https://github.com/52Siriyue/douyin-video-read.git \
-  ~/.workbuddy/skills/douyin-video-read
+git clone https://github.com/52Siriyue/social-content-read.git \
+  ~/.workbuddy/skills/social-content-read
 ```
 
 ---
