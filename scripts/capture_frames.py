@@ -2,16 +2,19 @@
 """逐帧抓取网页里的视频画面（不下载视频文件）。
 
 原理：让真实浏览器加载页面，再用 ``canvas.drawImage(video)`` 在任意时间点取帧，
-因此可以精确按时间轴采样，且完全避开「预加载污染」——用捕获网络请求下载视频时，
+因此可以精确按时间轴采样，且完全避开“预加载污染”——用捕获网络请求下载视频时，
 播放器预加载的推荐流视频常常会把你带到错误的文件上。
 
-**不限于抖音**：任何页面只要有一个 HTML5 ``<video>`` 元素就能用。
-抖音链接会被自动解析成视频页地址。
+两种取帧通道：
+- page    ：浏览器打开页面直接取帧。用于抖音、哔哩哔哩，以及任何带 <video> 的普通网页。
+- offline ：先拿视频直链下载到本地，再用 ffmpeg 按时间轴抽帧。用于小红书视频、快手、X
+            （这些平台的网页端有风控/登录墙，直链反而稳定）。产出格式与 page 完全一致。
 
 用法:
     python capture_frames.py "<链接或分享文本>" --out <输出目录> [--interval 1.5] [--headed]
+    python capture_frames.py "<链接>" --out <目录> --proxy http://127.0.0.1:7890   # YouTube 页面取帧
 
-依赖: playwright（+ 任一已安装的 Chromium 系浏览器，或 playwright 自带 Chromium）
+依赖: playwright（+ 系统已装 Edge/Chrome）；offline 模式另需 ffmpeg，以及 requests
 """
 from __future__ import annotations
 
@@ -20,66 +23,83 @@ import asyncio
 import base64
 import json
 import os
-import re
 import sys
 
-import requests
-
+# 用真实浏览器 UA，避免部分站点把“版本过低”当成拦截理由
 UA_DESKTOP = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-              "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0")
-UA_MOBILE = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) "
-             "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")
+              "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import platforms  # noqa: E402
 
 # 抖音视频页的登录弹窗关闭按钮坐标（视口 1600x900 下实测）
 DOUYIN_MODAL_CLOSE_COORDS = [(763, 167), (800, 170), (1200, 170), (760, 200)]
 CHANNEL_ORDER = ("msedge", "chrome", "chrome-beta", "chromium")
 
-
-def first_url(text: str) -> str:
-    urls = re.findall(r"https?://[^\s\u201c\u201d\u3002]+", text or "")
-    if not urls:
-        raise ValueError("输入里没有找到链接")
-    return urls[0].rstrip("/,")
+# 这些平台网页端取帧不稳定（登录墙 / 反爬），改走视频直链离线抽帧
+OFFLINE_PLATFORMS = ("xiaohongshu", "kuaishou", "x")
 
 
 def resolve_target(text: str) -> dict:
-    """把用户输入解析成 (要打开的页面地址, 平台, 视频 ID)。"""
-    url = first_url(text)
-    if "douyin.com" in url:
-        m = re.search(r"/video/(\d+)", url) or re.search(r"(\d{15,})", url)
-        if m:
-            vid = m.group(1)
-        else:  # 短链，跟随 302
-            try:
-                resp = requests.get(url, headers={"User-Agent": UA_MOBILE},
-                                    allow_redirects=True, timeout=20)
-                m = re.search(r"/video/(\d+)", resp.url) or re.search(r"(\d{15,})", resp.url)
-                vid = m.group(1) if m else None
-            except Exception:
-                vid = None
-        if not vid:
-            raise ValueError(f"无法从 {url} 解析抖音视频 ID")
-        return {"page_url": f"https://www.douyin.com/video/{vid}",
-                "platform": "douyin", "video_id": vid, "warmup": "https://www.douyin.com/"}
-    return {"page_url": url, "platform": "generic", "video_id": None, "warmup": None}
+    """把用户输入解析成取帧目标。
+
+    返回字段：
+        mode         page（浏览器取帧）或 offline（直链下载 + ffmpeg）
+        platform     平台标识
+        video_id     作品 ID（未知为 None）
+        page_url     规范化的作品页地址
+        warmup       需要先访问预热拿 cookie 的地址
+        input        原始输入（offline 模式要再解析一次直链）
+    """
+    try:
+        tgt = platforms.detect(text)
+    except ValueError:
+        # 不是已知平台的链接：如果能抽出一个 URL，就按普通网页处理
+        url = platforms.first_url(text)
+        return {"mode": "page", "page_url": url, "platform": "generic",
+                "video_id": None, "warmup": None}
+    plat = tgt["platform"]
+    if plat == "douyin":
+        if tgt["content_type"] == "note":
+            raise ValueError("这是抖音图文作品，没有视频流：请用 capture_note_images.py 取轮播图，"
+                             "或 read_content.py --save-images <目录>")
+        return {"mode": "page", "page_url": f"https://www.douyin.com/video/{tgt['id']}",
+                "platform": "douyin", "video_id": tgt["id"],
+                "warmup": "https://www.douyin.com/"}
+    if plat == "bilibili":
+        return {"mode": "page", "page_url": tgt["url"], "platform": "bilibili",
+                "video_id": tgt["id"], "warmup": "https://www.bilibili.com/"}
+    if plat in OFFLINE_PLATFORMS:
+        return {"mode": "offline", "page_url": tgt["url"], "platform": plat,
+                "video_id": tgt["id"], "warmup": None, "input": text}
+    # youtube 以及其它能页面播放的平台
+    return {"mode": "page", "page_url": tgt["url"], "platform": plat,
+            "video_id": tgt["id"], "warmup": None}
 
 
-async def launch_browser(p, prefer: str = "auto", headless: bool = True):
+async def launch_browser(p, prefer: str = "auto", headless: bool = True,
+                         proxy: str | None = None):
     """按可用性挑一个浏览器。返回 (browser, 说明)。
 
     优先用系统已装的 Edge / Chrome（免下载 500MB Chromium），都没有就用 playwright 自带的。
+
+    代理策略：
+    - 默认 --no-proxy-server。境内站点直连更快更稳，而且机器上常留着失效的系统代理
+      （例如 127.0.0.1:3067 代理软件已退出），浏览器会直接 ERR_PROXY_CONNECTION_FAILED。
+    - 显式传 proxy 时改用 --proxy-server=<proxy>（YouTube 等海外站点用）。
     """
     tried = []
     order = CHANNEL_ORDER if prefer == "auto" else (prefer,)
+    launch_args = [f"--proxy-server={proxy}"] if proxy else ["--no-proxy-server"]
     for ch in order:
         try:
-            b = await p.chromium.launch(headless=headless, channel=ch)
-            return b, f"channel={ch}"
+            b = await p.chromium.launch(headless=headless, channel=ch, args=launch_args)
+            return b, f"channel={ch}" + (f" proxy={proxy}" if proxy else "")
         except Exception as e:
             tried.append(f"{ch}({str(e)[:60]})")
     try:
-        b = await p.chromium.launch(headless=headless)
-        return b, "playwright 自带 chromium"
+        b = await p.chromium.launch(headless=headless, args=launch_args)
+        return b, "playwright 自带 chromium" + (f" proxy={proxy}" if proxy else "")
     except Exception as e:
         tried.append(f"bundled({str(e)[:80]})")
     raise RuntimeError("没有可用的浏览器，尝试过：\n  " + "\n  ".join(tried) +
@@ -87,7 +107,7 @@ async def launch_browser(p, prefer: str = "auto", headless: bool = True):
 
 
 async def dismiss_douyin_modal(page):
-    """关闭抖音的「登录后免费畅享高清视频」弹窗，否则内容被遮住。"""
+    """关闭抖音的“登录后免费畅享高清视频”弹窗，否则内容被遮住。"""
     for _ in range(5):
         try:
             await page.keyboard.press("Escape")
@@ -120,8 +140,31 @@ async def video_state(page, selector: str = "video"):
     }""", selector)
 
 
-async def capture(target: dict, out_dir: str, interval: float, max_frames: int,
-                  selector: str, prefer: str, headless: bool):
+def capture_offline(target: dict, out_dir: str, interval: float, max_frames: int,
+                    proxy: str | None = None):
+    """offline 通道：解析直链 → 下载 → ffmpeg 抽帧。"""
+    import fetch_meta
+    import sample_video
+    data = fetch_meta.fetch(target["input"], proxy=proxy)
+    v = data.get("video") or {}
+    if not v.get("url"):
+        raise RuntimeError(
+            f"{platforms.PLATFORM_LABELS.get(target['platform'], target['platform'])}"
+            f"作品 {target['video_id']} 没有拿到视频直链（可能是图文/图集作品，"
+            f"或该条内容未包含视频）。图文请用 read_content.py --save-images 取图。")
+    print(f"[info] 视频直链已解析（{v.get('width')}x{v.get('height')}，"
+          f"时长 {v.get('duration')}s）", file=sys.stderr)
+    return sample_video.download_and_sample(
+        v["url"], out_dir, interval, max_frames,
+        {"platform": target["platform"], "video_id": target["video_id"],
+         "page_url": target["page_url"], "duration": v.get("duration"),
+         "width": v.get("width"), "height": v.get("height")},
+        headers=fetch_meta._image_headers(target["platform"]), proxy=proxy)
+
+
+async def capture_page(target: dict, out_dir: str, interval: float, max_frames: int,
+                       selector: str, prefer: str, headless: bool,
+                       proxy: str | None = None):
     from playwright.async_api import async_playwright
 
     os.makedirs(out_dir, exist_ok=True)
@@ -130,7 +173,7 @@ async def capture(target: dict, out_dir: str, interval: float, max_frames: int,
     shots = []
 
     async with async_playwright() as p:
-        browser, how = await launch_browser(p, prefer, headless)
+        browser, how = await launch_browser(p, prefer, headless, proxy)
         print(f"[info] 浏览器: {how}", file=sys.stderr)
         try:
             ctx = await browser.new_context(user_agent=UA_DESKTOP,
@@ -166,7 +209,8 @@ async def capture(target: dict, out_dir: str, interval: float, max_frames: int,
             if not st.get("found"):
                 raise RuntimeError(
                     f"页面上找不到 video 元素（选择器 {selector!r}）。"
-                    "可能需要登录、或页面尚未渲染完 → 试试 --headed 观察实际页面")
+                    "可能需要登录、页面尚未渲染完（试试 --headed 观察），"
+                    "或者该平台网页端限制了播放（小红书/快手/X 默认走 offline 直链抽帧）。")
             duration = float(st.get("duration") or 0)
             if duration <= 0:
                 raise RuntimeError("拿不到视频时长，播放器未加载出媒体")
@@ -211,7 +255,8 @@ async def capture(target: dict, out_dir: str, interval: float, max_frames: int,
             meta = {"platform": target["platform"], "video_id": target.get("video_id"),
                     "page_url": target["page_url"], "duration": duration,
                     "width": st.get("w"), "height": st.get("h"),
-                    "browser": how, "interval": interval, "frames": shots}
+                    "sampler": "canvas", "browser": how, "interval": interval,
+                    "frames": shots}
             with open(os.path.join(out_dir, "frames.json"), "w", encoding="utf-8") as f:
                 json.dump(meta, f, ensure_ascii=False, indent=1)
             print(f"[info] 共 {len(shots)} 帧 → {frames_dir}", file=sys.stderr)
@@ -220,8 +265,18 @@ async def capture(target: dict, out_dir: str, interval: float, max_frames: int,
             await browser.close()
 
 
+def capture(target: dict, out_dir: str, interval: float, max_frames: int,
+            selector: str, prefer: str, headless: bool, proxy: str | None = None):
+    """按 target['mode'] 选择取帧通道。"""
+    os.makedirs(out_dir, exist_ok=True)
+    if target.get("mode") == "offline":
+        return capture_offline(target, out_dir, interval, max_frames, proxy)
+    return asyncio.run(capture_page(target, out_dir, interval, max_frames,
+                                    selector, prefer, headless, proxy))
+
+
 def main():
-    ap = argparse.ArgumentParser(description="逐帧抓取网页视频画面（不下载视频）")
+    ap = argparse.ArgumentParser(description="逐帧抓取视频画面（页面 canvas 或直链 ffmpeg 两种通道）")
     ap.add_argument("input", help="链接 / 含链接的分享文本 / 抖音分享口令")
     ap.add_argument("--out", "-o", required=True, help="输出目录")
     ap.add_argument("--interval", type=float, default=1.5,
@@ -232,12 +287,19 @@ def main():
                     help="浏览器：auto|msedge|chrome|chromium（默认 auto，依次尝试）")
     ap.add_argument("--headed", action="store_true",
                     help="显示浏览器窗口（页面有反爬/需要观察时用）")
+    ap.add_argument("--proxy", default=None,
+                    help="浏览器与请求走的代理（YouTube 等海外站点用，如 http://127.0.0.1:7890）")
     args = ap.parse_args()
 
     target = resolve_target(args.input)
-    print(f"[info] 平台: {target['platform']}，页面: {target['page_url']}", file=sys.stderr)
-    meta = asyncio.run(capture(target, args.out, args.interval, args.max_frames,
-                               args.selector, args.browser, not args.headed))
+    print(f"[info] 平台: {target['platform']}，通道: {target['mode']}，页面: {target['page_url']}",
+          file=sys.stderr)
+    try:
+        meta = capture(target, args.out, args.interval, args.max_frames,
+                       args.selector, args.browser, not args.headed, args.proxy)
+    except Exception as e:
+        print(f"[error] {e}", file=sys.stderr)
+        sys.exit(2)
     print(json.dumps({k: v for k, v in meta.items() if k != "frames"},
                      ensure_ascii=False))
 

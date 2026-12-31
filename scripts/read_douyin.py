@@ -2,7 +2,7 @@
 """读取抖音视频内容：标题 / 作者 / 官方 AI 章节要点 / 互动数据。
 
 用法:
-    python read_douyin.py "7.47 复制打开抖音，看看【xxx的作品】... https://v.douyin.com/xxxx/"
+    python read_douyin.py "7.47 复制打开抖音，看看xxx的作品... https://v.douyin.com/xxxx/"
     python read_douyin.py https://v.douyin.com/xxxx/ --json
 
 依赖: playwright, requests（+ 系统已装的 Edge/Chrome，或用 playwright 自带 Chromium）
@@ -178,7 +178,7 @@ def parse(text: str) -> dict:
         if len(nums) >= 4:
             out["stats"] = dict(zip(["点赞", "评论", "收藏", "分享"], nums[:4]))
 
-    # 作者：「粉丝xxx获赞yyy」附近的上一行
+    # 作者：粉丝xxx获赞yyy 附近的上一行
     for i, s in enumerate(stripped):
         if re.search(r'粉丝[\d.万]+获赞[\d.万]+', s) and i > 0:
             out["author"] = stripped[i - 1]
@@ -295,7 +295,7 @@ def main():
 
     if kind == "note":
         # 图文页的 innerText 只有导航 + 页脚，parse() 会误抓推荐流文本，
-        # 表现为「ID 对、标题是别人的作品」。改用页面权威元信息覆盖。
+        # 表现为“ID 对、标题是别人的作品”。改用页面权威元信息覆盖。
         title = (meta.get("title") or "").split(" - 抖音")[0].strip()
         if title:
             data["title"] = title

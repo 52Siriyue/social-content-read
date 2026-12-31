@@ -1,94 +1,64 @@
 # douyin-video-read
 
-读取抖音（Douyin）**视频与图文作品**内容的 Agent Skill。
+读取短视频与图文作品内容的 Agent Skill。**一个命令，六个平台**：抖音、小红书、哔哩哔哩、快手、X（Twitter）、YouTube。
 
 | 级别 | 适用 | 能拿到 | 耗时 | 依赖 |
 | --- | --- | --- | --- | --- |
-| **L1 摘要** | 视频 | 标题、作者、发布时间、互动数据、**抖音官方 AI 章节要点**（带时间戳的逐章摘要）、评论、推荐流 | 30–60 秒 | 只要浏览器 |
-| **L2 视频** | 视频 | 画面关键帧 + **逐句口播讲稿**（画面硬字幕 OCR，带时间戳） | 3–5 分钟 | + OCR 后端 |
-| **L2 图文** | 图文 | **轮播图片**（去重、按序命名）+ 标题 / 作者 / 互动数 | 约 1 分钟 | 只要浏览器 |
+| **L1 摘要** | 全平台 | 标题、作者、发布时间、互动数据、正文 / 简介、标签、评论摘录。抖音另有官方 AI 章节要点，B 站 / YouTube 有 CC 字幕时直接附字幕稿 | 1–30 秒 | 只要 Python |
+| **L2 视频** | 全平台 | 画面关键帧 + 逐句口播讲稿（画面硬字幕 OCR，带时间戳） | 10 秒–5 分钟 | + ffmpeg（小红书 / 快手 / X）+ OCR 后端 |
+| **L2 图文** | 抖音图文、小红书图文、快手图集 | 轮播图片（去重、按序命名）+ 标题 / 作者 / 互动数 | 几秒–1 分钟 | 只要 Python |
 
-> ⚠️ **视频和图文的内容位置完全不同**：视频在画面字幕里，图文在**图片**里。
-> 脚本按 `/video/` 或 `/note/` 自动分流，并**校验页面 ID**——
-> 路径用错时抖音不报错，而是静默回落到推荐流，
-> 结果是「ID 对、内容是别人的作品」，且界面上毫无异常。
+> 抖音图文与视频的内容位置完全不同：视频在画面字幕里，图文在图片里。脚本按 `/video/` 或 `/note/` 自动分流并校验页面 ID。路径用错时抖音不报错，而是静默回落到推荐流，结果是 ID 对、内容却是别人的作品。
 
-An Agent Skill for reading Douyin (Chinese TikTok) **videos and image posts**.
-**L1** = metadata + the platform's own AI-generated chapter summary.
-**L2 (video)** = key frames + a full timestamped transcript from burnt-in subtitles.
-**L2 (note)** = the carousel images, deduplicated and kept in order.
-
-能力变化与修复记录见 **[CHANGELOG.md](CHANGELOG.md)**。
+能力变化与修复记录见 **[CHANGELOG.md](CHANGELOG.md)**，完整使用说明与各平台的坑见 **[SKILL.md](SKILL.md)**。
 
 ---
 
-## 为什么不用现成方案
+## 平台支持
 
-调研过生态里所有能找到的抖音 skill / 工具，**全部失效**：
+| 平台 | L1 来源（免登录） | L2 通道 |
+| --- | --- | --- |
+| 抖音 | 浏览器渲染页面文本，含官方 AI 章节要点 | 浏览器 canvas 取帧 |
+| 小红书 | 笔记页内嵌状态（标题 / 正文 / 标签 / 互动 / 图片 / 视频流） | 视频直链 + ffmpeg |
+| 哔哩哔哩 | 官方接口 + CC 字幕 | 浏览器 canvas 取帧 |
+| 快手 | 移动分享页内嵌状态（文案 / 作者 / 互动 / 直链） | 视频直链 + ffmpeg |
+| X | fxtwitter 镜像，回退 vxtwitter | 视频直链 + ffmpeg（CDN 需代理） |
+| YouTube | yt-dlp（元信息 + 人工 / 自动字幕 + 章节），不通时降级 noembed | 建议直接用字幕，抽帧需代理 |
 
-- **yt-dlp 的抖音提取器已坏**：它调用 `aweme/v1/web/aweme/detail/`，抖音现在要求 `a_bogus`
-  签名（yt-dlp 源码里写着 `TODO: Run verification challenge code to generate signature cookies`），
-  因此**加任何 cookie 都会失败**，报 `Fresh cookies (not necessarily logged in) are needed`。
-  自己伪造匿名 `ttwid`（`ttwid.bytedance.com/ttwid/union/register/` + callback）同样无效。
-- **不能解析 iesdouyin 分享页**：`window._ROUTER_DATA` 还在，但
-  `loaderData["video_(id)/page"]` 里**已没有 `videoInfoRes` 字段**（抖音改版），
-  基于它的方案（如 `yzfly/douyin-mcp-server` 的 douyin-video skill）全部失效。
-- **不能靠捕获 `.mp4` 请求下载视频**：播放器会预加载推荐流里的其他视频，
-  网络请求里抓到的 `*.douyinvod.com` 很可能**不是目标视频**（实测下到一个 270MB 的隔壁游戏视频）。
-
-## 本项目的做法
-
-**L1**：真实浏览器渲染后，直接读 `document.body.innerText`。
-抖音页面文本里含官方 AI 生成的「章节要点」——等于一份现成的逐讲大纲，比下载视频做 ASR 都快。
-
-**L2**：不下载视频，而是让浏览器播放视频后用 `canvas.drawImage(video)` **在任意时间点取帧**。
-绕开了预加载污染，还能按精确时间轴采样。
+代理方面，国内四家直连，脚本默认不走代理。YouTube 必须代理。X 的文字靠镜像直连，视频直链要代理。
 
 ---
 
 ## 安装
 
-### 1. 装依赖
-
 ```bash
-pip install playwright requests Pillow
-python -m playwright install chromium   # 或跳过：直接用系统已装的 Edge / Chrome
+pip install playwright requests Pillow yt-dlp
+# ffmpeg 装进 PATH 或设环境变量 FFMPEG_BIN（小红书 / 快手 / X 抽帧用）
+# 浏览器优先复用系统已装的 Edge / Chrome，不必执行 playwright install chromium
 ```
 
-OCR 后端三选一：
+OCR 后端三选一（Windows 推荐 winrt，跨平台用 tesseract，或 `--backend none` 交给多模态 Agent 读图）：
 
 ```bash
-# A. Windows 内置 OCR（推荐，离线免费）
+# A. Windows 内置 OCR
 pip install winrt-runtime winrt-Windows.Media.Ocr winrt-Windows.Globalization \
-            winrt-Windows.Graphics.Imaging winrt-Windows.Storage \
-            winrt-Windows.Storage.Streams winrt-Windows.Foundation \
-            winrt-Windows.Foundation.Collections
+    winrt-Windows.Graphics.Imaging winrt-Windows.Storage \
+    winrt-Windows.Storage.Streams winrt-Windows.Foundation \
+    winrt-Windows.Foundation.Collections
+# 另需系统中文 OCR 语言包
 
-# B. 跨平台 OCR
-#    macOS: brew install tesseract tesseract-lang
-#    Ubuntu: sudo apt install tesseract-ocr tesseract-ocr-chi-sim
-#    pip install pytesseract   # 可选，装了会自动优先用
-
-# C. 什么都不装 —— 用 --backend none，把裁好的字幕图交给具备视觉能力的 Agent 自己读
+# B. 跨平台
+#   macOS: brew install tesseract tesseract-lang
+#   Ubuntu: sudo apt install tesseract-ocr tesseract-ocr-chi-sim
+pip install pytesseract
 ```
 
-### 2. 装 skill
+装 skill：
 
 ```bash
-# WorkBuddy / Claude Code（用户级，所有项目可用）
-git clone https://github.com/<your-name>/douyin-video-read.git \
+git clone https://github.com/52Siriyue/douyin-video-read.git \
   ~/.workbuddy/skills/douyin-video-read
-
-# Claude Code 项目级
-git clone https://github.com/<your-name>/douyin-video-read.git \
-  .claude/skills/douyin-video-read
-
-# Codex / 其他支持 SKILL.md 的 agent
-git clone https://github.com/<your-name>/douyin-video-read.git \
-  <你的 skills 目录>/douyin-video-read
 ```
-
-只要 agent 支持读 `SKILL.md` 的约定（`name` + `description` frontmatter），就能自动发现本 skill。
 
 ---
 
@@ -97,41 +67,41 @@ git clone https://github.com/<your-name>/douyin-video-read.git \
 ```bash
 SK=<skill 目录>/scripts
 
-# L1：元信息 + 官方章节要点
-python "$SK/read_douyin.py" "https://v.douyin.com/xxxx/"
-python "$SK/read_douyin.py" "https://v.douyin.com/xxxx/" --json
+# ① L1（所有平台统一入口）
+python "$SK/read_content.py" "<分享链接或分享文本>"
+python "$SK/read_content.py" "<链接>" --json
+python "$SK/read_content.py" "<小红书图文链接>" --save-images ./note    # 存图 + 清单
+python "$SK/read_content.py" "<YouTube 链接>" --proxy http://127.0.0.1:7890
 
-# L2a：逐帧截图（不下载视频）
-python "$SK/capture_frames.py" "https://v.douyin.com/xxxx/" --out ./out --interval 1.5
+# ② L2 取帧（自动选通道）
+python "$SK/capture_frames.py" "<链接>" --out ./out --interval 1.5
 
-# L2b：裁字幕 + OCR + 生成讲稿
+# ③ L2 裁字幕 + OCR + 讲稿
 python "$SK/ocr_subtitles.py" --dir ./out
+python "$SK/ocr_subtitles.py" --dir ./out --backend none   # 只出图交给视觉 Agent
 
-# 没有 OCR 引擎？交给 Agent 读图
-python "$SK/ocr_subtitles.py" --dir ./out --backend none   # 产出 manifest.md
-
-# L2（图文作品）：抓轮播图 —— 图文正文在图片里，上面三个脚本都拿不到
-python "$SK/capture_note_images.py" "https://v.douyin.com/xxxx/" --out ./note
+# ④ 抖音图文专用取图（其余平台用 read_content.py --save-images）
+python "$SK/capture_note_images.py" "<抖音链接>" --out ./note
 ```
 
 ### 常用参数
 
 | 参数 | 说明 |
 | --- | --- |
-| `--interval 1.5` | 采样间隔。字幕约 2–3 秒换一次，1.5 秒能保证不漏；长视频可放宽到 2–3 秒 |
-| `--browser auto` | 浏览器选择：`auto`(默认，依次试 Edge/Chrome/Chromium) \| `msedge` \| `chrome` \| `chromium` |
-| `--headed` | 显示浏览器窗口，用于站点有反爬或需要人工观察时 |
-| `--selector video` | 视频元素选择器，适配非标准页面 |
-| `--backend none` | 不做 OCR，产出图片清单交给多模态 Agent 读 |
-| `--variants n` | 只输出原图（不做反色变体），速度翻倍 |
-| `--top 0.22 --bottom 0.24` | 顶部标题条 / 底部字幕的裁剪比例，按实际版式调 |
+| `--interval 1.5` | 采样间隔。字幕约 2–3 秒换一次，1.5 秒能保证不漏，长视频可放宽到 2–3 秒 |
+| `--proxy URL` | YouTube 等海外站点用，不传时用环境变量 `HTTPS_PROXY` |
+| `--save-images DIR` | 把作品图片保存到该目录（去重、转 PNG、写清单） |
+| `--browser auto` | 浏览器：`auto` / `msedge` / `chrome` / `chromium` |
+| `--headed` | 显示浏览器窗口，用于排查反爬或登录墙 |
+| `--backend none` | 不做 OCR，产出读图清单交给多模态 Agent |
+| `--top / --bottom` | 字幕裁剪比例，默认按画面自动判断（横屏 0.22 / 0.24，竖屏 0.28 / 0.35） |
 
 ### 输出文件
 
 ```
 <out>/
 ├── frames/*.jpg        关键帧（文件名 = 毫秒时间戳）
-├── frames.json         时间轴、时长、分辨率、所用浏览器
+├── frames.json         时间轴、时长、分辨率、取帧通道
 ├── subtitles/*.jpg     裁好的字幕条（_n 原图 / _i 反色）
 ├── ocr_raw.txt         OCR 原始输出
 ├── transcript.md       讲稿（带时间戳）
@@ -141,28 +111,13 @@ python "$SK/capture_note_images.py" "https://v.douyin.com/xxxx/" --out ./note
 
 ---
 
-## 通用性
-
-`capture_frames.py` 与 `ocr_subtitles.py` **不限于抖音**——任何页面只要有一个 HTML5 `<video>`
-元素就能用（传任意 URL 即可）。抖音只是内置了一个适配层（短链解析 + 登录弹窗处理）。
-
-平台支持：
-
-| 平台 | L1 | L2 |
-| --- | --- | --- |
-| Windows | ✅ winrt / tesseract / none | ✅ |
-| macOS | ✅（正文提取） | ✅ tesseract / none |
-| Linux | ✅（正文提取） | ✅ tesseract / none |
-
----
-
 ## 已知限制
 
-- **L1 依赖抖音的官方 AI 章节要点**：冷门或刚发布的视频可能没有，只能拿到标题和描述。
-- **OCR 形近字误差无法靠预处理消除**：实测 `autocontrast` / 二值化 / `SHARPEN` 对识别率**没有提升**，
-  原图最好。误差来自艺术字体的形近字（标准→标推、解决→解块、核心→核弋），需人工校正。
-- **Windows OCR 会在中文字间插空格**，比对前要去空白（脚本已处理）。
-- 未登录状态可读标题 / 章节要点 / 评论 / 推荐；不能点赞、发评论。
+- 抖音官方 AI 章节要点只对部分视频提供。小红书 / 快手 / X 没有官方章节，只有正文。
+- B 站的 AI 总结与 AI 字幕需要登录，匿名只拿得到上传者自传的 CC 字幕。
+- YouTube 需要可用代理。作者本机无代理，yt-dlp 完整路径只做了合成样例单测，未联网实测。
+- 快手图集（非视频）字段结构未实测，遇到拿不到图请反馈。
+- OCR 形近字误差无法靠预处理消除，Windows OCR 会在中文字之间插空格（脚本已处理）。
 - 部分视频有插播广告画面，OCR 结果会是噪声，需要人工剔除。
 
 ---

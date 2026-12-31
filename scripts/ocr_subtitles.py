@@ -4,8 +4,8 @@
 设计要点：
 1. 这类知识讲解视频通常是**双层文字**结构——顶部是章节/得分点标题条，底部是口播字幕。
    两块都要，所以裁出来纵向拼接。
-2. 暗底白字会让 OCR 引擎（按「深色字+浅色底」训练）识别率骤降，因此每帧同时输出
-   「原图」和「反色」两个版本，OCR 后按识别出的中文字数自动择优，不靠猜亮暗。
+2. 暗底白字会让 OCR 引擎（按“深色字+浅色底”训练）识别率骤降，因此每帧同时输出
+   “原图”和“反色”两个版本，OCR 后按识别出的中文字数自动择优，不靠猜亮暗。
    （若确认某平台不需要，可用 ``--variants n`` 只跑原图，速度翻倍。）
 3. 同一句字幕会横跨多帧，按相似度去重合并。
 4. OCR 后端可插拔（见 ``ocr_backends.py``）：Windows 用系统内置引擎，其他平台用
@@ -152,7 +152,7 @@ def write_manifest(out_dir, meta, mapping, sub_dir, used):
              f"- 采样间隔：{meta.get('interval')} 秒",
              f"- 字幕图目录：`{sub_dir}`",
              "- 命名规则：`<毫秒>.jpg`，如 `0120000_n.jpg` = 第 120 秒的原图版本",
-             "- 每张图纵向拼接了「顶部标题条 + 底部口播字幕」，读图时两块都要看", "",
+             "- 每张图纵向拼接了“顶部标题条 + 底部口播字幕”，读图时两块都要看", "",
              "| 时间 | 字幕图 |", "| --- | --- |"]
     for stem in sorted(mapping, key=lambda s: mapping[s]):
         t = mapping[stem]
@@ -188,11 +188,33 @@ def write_outputs(out_dir, merged, meta, used):
     return path
 
 
+def guess_crop_ratios(frames_meta) -> tuple[float, float]:
+    """按画面比例给默认裁剪区：横屏知识视频（上下双条）与竖屏短视频（字幕靠中下）不同。
+
+    实测竖屏 9:16（抖音/快手/小红书）字幕多在画面 65%-80% 高度处，顶部花字约在 15%-25%，
+    套用横屏默认值（top 0.22 / bottom 0.24）会漏掉字幕。
+    """
+    for fr in frames_meta.get("frames") or []:
+        p = fr.get("file")
+        if p and os.path.exists(p):
+            try:
+                with Image.open(p) as im:
+                    w, h = im.size
+                if h > w * 1.2:
+                    return 0.28, 0.35
+                return 0.22, 0.24
+            except Exception:
+                break
+    return 0.22, 0.24
+
+
 def main():
     ap = argparse.ArgumentParser(description="画面字幕 OCR 并合并讲稿")
     ap.add_argument("--dir", required=True, help="capture_frames 的输出目录")
-    ap.add_argument("--top", type=float, default=0.22, help="顶部标题条裁剪比例（默认 0.22）")
-    ap.add_argument("--bottom", type=float, default=0.24, help="底部字幕裁剪比例（默认 0.24）")
+    ap.add_argument("--top", type=float, default=None,
+                    help="顶部标题条裁剪比例（默认按画面自动：横屏 0.22 / 竖屏 0.28）")
+    ap.add_argument("--bottom", type=float, default=None,
+                    help="底部字幕裁剪比例（默认按画面自动：横屏 0.24 / 竖屏 0.35）")
     ap.add_argument("--scale", type=int, default=2, help="放大倍数（默认 2）")
     ap.add_argument("--variants", choices=list(VARIANTS), default="both",
                     help="输出变体：both=原图+反色（默认，最稳）、n=只原图（快一倍）")
@@ -204,12 +226,18 @@ def main():
 
     with open(os.path.join(args.dir, "frames.json"), encoding="utf-8") as f:
         meta = json.load(f)
+    auto_top, auto_bottom = guess_crop_ratios(meta)
+    top = auto_top if args.top is None else args.top
+    bottom = auto_bottom if args.bottom is None else args.bottom
+    print(f"[info] 裁剪区: top={top} bottom={bottom}"
+          + ("（按画面比例自动判定）" if args.top is None or args.bottom is None else ""),
+          file=sys.stderr)
 
     sub_dir = os.path.join(args.dir, "subtitles")
     mapping = {os.path.splitext(os.path.basename(fr["file"]))[0]: fr["t"]
                for fr in meta["frames"]}
     if not args.skip_crop:
-        sub_dir, mapping = crop_subtitles(meta, args.dir, args.top, args.bottom,
+        sub_dir, mapping = crop_subtitles(meta, args.dir, top, bottom,
                                           args.scale, args.variants)
         print(f"[info] 裁剪完成 {len(mapping)} 帧 ×{len(VARIANTS[args.variants])} 版本 → {sub_dir}",
               file=sys.stderr)
