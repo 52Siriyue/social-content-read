@@ -15,7 +15,7 @@
 
 ### 关键实测结论
 
-- TikTok 的视频 CDN（`v16-webapp-prime.us.tiktok.com/video/tos/...`）对 requests 请求全部返回 **403**，即使带上从 yt-dlp 拿到的格式直链、UA 与 Referer 也一样；但 **yt-dlp 自己下载正常**。所以 TikTok 的 L2 不能复用「requests 下直链」的旧路，必须由 yt-dlp 下载。
+- TikTok 的视频 CDN（`v16-webapp-prime.us.tiktok.com/video/tos/...`）对 requests 请求全部返回 **403**，即使带上从 yt-dlp 拿到的格式直链、UA 与 Referer 也一样；但 **yt-dlp 自己下载正常**。所以 TikTok 的 L2 不能复用旧的“requests 下直链”做法，必须由 yt-dlp 下载。
 - 第三方接口 `tikwm.com/api/?url=...` 能返回结构化数据和可下载的播放地址，但属于非官方服务，不作主路径。
 - 页面内嵌 `__UNIVERSAL_DATA_FOR_REHYDRATION__` 的 `webapp.video-detail.itemInfo.itemStruct` 也有完整元信息与播放地址，同样因为 CDN 403 用不上，仅作备选参考。
 
